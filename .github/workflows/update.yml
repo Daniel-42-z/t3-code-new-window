@@ -1,4 +1,4 @@
-name: Auto Update nixpkgs
+name: Auto Update llm-agents
 
 on:
   schedule:
@@ -25,6 +25,8 @@ jobs:
           extra-conf: |
             experimental-features = nix-command flakes
             accept-flake-config = true
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
 
       - name: Setup Nix cache
         uses: DeterminateSystems/magic-nix-cache-action@main
@@ -34,10 +36,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Update nixpkgs flake input
+      - name: Update llm-agents flake input
         id: update
         run: |
-          nix flake update nixpkgs
+          nix flake update llm-agents
           if git diff --quiet flake.lock; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -49,10 +51,12 @@ jobs:
         run: |
           nix shell nixpkgs#nodejs -c node --test tests/*.test.mjs
           nix flake check --print-build-logs
-          nix build .#t3code --print-build-logs
+          nix build .#t3code-desktop --print-build-logs
+          unwrapped_desktop=$(nix build .#t3code-unwrapped-desktop --no-link --print-out-paths)
           nix shell nixpkgs#nodejs -c node scripts/verify-patch-report.mjs \
             --strict \
             --desktop result/share/applications/t3code.desktop \
+            --app-dir "$unwrapped_desktop/libexec/t3code/apps/desktop" \
             result/share/t3code-new-window/patch-report.json
           app_version=$(jq -r '.appVersion' result/share/t3code-new-window/patch-report.json)
           echo "app_version=$app_version" >> "$GITHUB_ENV"
@@ -63,15 +67,15 @@ jobs:
         uses: peter-evans/create-pull-request@v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore: update nixpkgs (t3code ${{ env.app_version }})"
-          title: "chore: update nixpkgs (t3code ${{ env.app_version }})"
+          commit-message: "chore: update llm-agents (t3code ${{ env.app_version }})"
+          title: "chore: update llm-agents (t3code ${{ env.app_version }})"
           body: |
-            Automated update of `nixpkgs` flake input (T3 Code `${{ env.app_version }}`).
+            Automated update of `llm-agents` flake input (T3 Code `${{ env.app_version }}`).
 
             ### Verification
             - `node --test tests/*.test.mjs` passed
             - `nix flake check` passed
-            - `nix build .#t3code` + strict `patch-report.json` & `.desktop` verification passed
+            - `nix build .#t3code-desktop` + strict `patch-report.json`, `.desktop`, and runtime entrypoint verification passed
           branch: auto-update/t3code-${{ env.app_version }}
           delete-branch: true
 

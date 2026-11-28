@@ -147,6 +147,7 @@ function makeDesktopWindow() {
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
   const pendingMainReveals = /* @__PURE__ */ new WeakMap();
+  const currentMainWindow = electronWindow.currentMainOrFirst.pipe(flatMap$1(withoutSplash));
   const revealMain = (w) => w;
   let flushMainWindowBounds = () => {};
   const createWindow = fn("desktop.window.createWindow")(function* () {
@@ -264,7 +265,7 @@ test("all patch descriptors apply cleanly and are idempotent", () => {
 
   // Ensure patched DesktopWindow exposes openNewWindow and uses focusedMainWindow
   assert.match(source, /openNewWindow:\s*openNewWindow\.pipe\(asVoid\)/);
-  assert.match(source, /const window = yield\* focusedMainWindow;/);
+  assert.match(source, /const window = yield\* __t3FocusedMainWindow;/);
   // Ensure File menu includes New Window with Ctrl+Alt+N and Close Window
   assert.match(source, /label:\s*"New Window",\s*accelerator:\s*"CmdOrCtrl\+Alt\+N"/);
   assert.match(source, /label:\s*"Close Window"/);
@@ -407,19 +408,24 @@ test("applyWindowShortcutNewWindowPatch intercepts Ctrl+Alt+N before renderer an
     const openCalls = [];
     const mockWindow = {
       on: () => {},
+      isDestroyed: () => false,
       webContents: {
         on: (name, fn) => {
           handlers[name] = fn;
         },
+        id: 1,
         setIgnoreMenuShortcuts: (flag) => ignoreCalls.push(flag),
       },
     };
     const eff = (value) => ({ *[Symbol.iterator]() { return value; } });
     const ctx = {
+      withoutSplash: (x) => x,
       environment: { platform },
       desktopState: { quitting: eff(false) },
       DEFAULT_MAIN_WINDOW_SIZE: { width: 1100, height: 780 },
       electronWindow: {
+        currentMainOrFirst: { pipe: () => eff(undefined) },
+        focusedMainOrFirst: { pipe: () => eff(undefined) },
         create: () => eff(mockWindow),
         setMain: () => eff(undefined),
         clearMain: () => eff(undefined),
@@ -483,4 +489,139 @@ test("applyWindowShortcutNewWindowPatch intercepts Ctrl+Alt+N before renderer an
   );
   assert.equal(prevented, true);
   assert.equal(darwin.openCalls.length, 1);
+});
+
+test("0.1.12 localized File menu and remoteRequestHeaderOwner multi-window support", () => {
+  const v12Fixture = `"use strict";
+const some = (v) => ({ _tag: "Some", value: v });
+const none$1 = () => ({ _tag: "None" });
+const isNone = (o) => o._tag === "None";
+const isSome = (o) => o._tag === "Some";
+const fn = (_name) => (f) => f;
+const gen = (f) => Object.assign(f, { pipe: () => f });
+const flatMap$1 = (f) => (x) => x;
+const withSpan$2 = () => (x) => x;
+const asVoid = (x) => x;
+const mainWindowMutex = { withPermits: () => (x) => x };
+const DesktopWindow = { of: (x) => x };
+const m = (x) => x;
+const msg = (x) => x;
+
+function stripDesktopOriginHeaders(policy, details) {
+  if (details.webContentsId !== policy.mainWebContentsId) return void 0;
+  return { ok: true };
+}
+
+function makeDesktopWindow() {
+  let backendHasStarted = false;
+  let mainClosedDuringStartup = false;
+  let remoteRequestHeaderOwner = null;
+  const pendingMainReveals = /* @__PURE__ */ new WeakMap();
+  const currentMainWindow = electronWindow.currentMainOrFirst.pipe(flatMap$1(withoutSplash));
+  const createWindow = fn("desktop.window.createWindow")(function* () {
+    const initialBounds = { x: 100, y: 100, width: 1100, height: 780 };
+    const persistedBounds = initialBounds;
+    const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
+    if (persistedBounds !== null && initialBounds === DEFAULT_MAIN_WINDOW_SIZE) yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
+    if (yield* get$5(desktopState.quitting)) return none$1();
+    const window = yield* electronWindow.create({
+      ...initialBounds,
+      minWidth: 400,
+    });
+    remoteRequestHeaderOwner = window;
+    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(window.webContents.session, {
+      desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+      mainWebContentsId: window.webContents.id,
+      isDevelopment: environment.isDevelopment
+    });
+    window.on("closed", () => {
+      if (!backendHasStarted) mainClosedDuringStartup = true;
+      clearDevelopmentLoadRetry();
+      clearBoundsPersist();
+      if (remoteRequestHeaderOwner === window) {
+        remoteRequestHeaderOwner = null;
+        detachRemoteRequestHeaders();
+      }
+      runPromise(electronWindow.clearMain(some(window)));
+    });
+    return some(window);
+  });
+  const createMain = gen(function* () {
+    const window = yield* createWindow();
+    if (isSome(window)) {
+      mainClosedDuringStartup = false;
+      yield* logWindowInfo("main window created");
+    }
+    return window;
+  }).pipe(withSpan$2("desktop.window.createMain"));
+  return DesktopWindow.of({
+    createMain: createMain.pipe(flatMap$1(requireWindow)),
+    zoomMain: fn("desktop.window.zoomMain")(function* (direction) {
+      yield* annotateCurrentSpan({ direction });
+      const window = yield* electronWindow.main;
+      if (isNone(window) || window.value.isDestroyed()) return;
+      yield* zoomWindow(window.value, direction);
+    }),
+    runMainContentsCommand: fn("desktop.window.runMainContentsCommand")(function* (command) {
+      yield* annotateCurrentSpan({ command });
+      const window = yield* electronWindow.main;
+      if (isNone(window) || window.value.isDestroyed()) return;
+      window.value.webContents.reload();
+    }),
+  });
+}
+
+function makeMenu(environment) {
+  const settingsClick = () => {
+    runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
+  };
+  const template = [];
+  template.push({
+    label: m(msg("File", { $context: "menu bar title" })),
+    submenu: [
+      ...environment.platform === "darwin" ? [] : [{
+        label: m(msg("Settings...")),
+        accelerator: "CmdOrCtrl+,",
+        click: settingsClick
+      }, { type: "separator" }],
+      {
+        label: m(msg("Close Developer Tools")),
+        accelerator: "CmdOrCtrl+W",
+        visible: false,
+        click: () => {}
+      },
+      environment.platform === "darwin" ? {
+        label: m(msg("Close Window")),
+        click: (_item, window) => window?.close()
+      } : {
+        role: "quit",
+        label: environment.platform === "win32" ? m(msg("Exit", { $context: "File menu item, quits the app" })) : m(msg("Quit"))
+      }
+    ]
+  });
+  return template;
+}
+`;
+
+  const dwRes = applyDesktopWindowMultiPatch(v12Fixture);
+  assert.equal(dwRes.status, "applied");
+  const menuRes = applyAppMenuNewWindowPatch(dwRes.content, { shortcutAccelerator: "CmdOrCtrl+Alt+N" });
+  assert.equal(menuRes.status, "applied");
+
+  const ctx = {};
+  vm.runInNewContext(menuRes.content, ctx);
+
+  // stripDesktopOriginHeaders honors mainWebContentsIds Set across multiple windows
+  const ids = new Set([10, 20]);
+  assert.equal(ctx.stripDesktopOriginHeaders({ mainWebContentsId: 20, mainWebContentsIds: ids }, { webContentsId: 10 })?.ok, true);
+  assert.equal(ctx.stripDesktopOriginHeaders({ mainWebContentsId: 20, mainWebContentsIds: ids }, { webContentsId: 20 })?.ok, true);
+  assert.equal(ctx.stripDesktopOriginHeaders({ mainWebContentsId: 20, mainWebContentsIds: ids }, { webContentsId: 99 }), undefined);
+
+  // Localized File menu preserves Quit and Close Window on Linux
+  const tpl = ctx.makeMenu({ platform: "linux" });
+  assert.equal(tpl[0].submenu[0].label, "New Window");
+  assert.equal(tpl[0].submenu[0].accelerator, "CmdOrCtrl+Alt+N");
+  assert.equal(tpl[0].submenu.at(-2).label, "Close Window");
+  assert.equal(tpl[0].submenu.at(-1).role, "quit");
+  assert.equal(tpl[0].submenu.at(-1).label, "Quit");
 });

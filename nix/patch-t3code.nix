@@ -1,5 +1,6 @@
 {
   pkgs,
+  llmAgentsPackages,
   repoRoot,
 }:
 let
@@ -23,9 +24,9 @@ let
     );
 in
 rec {
-  patchUnwrapped =
+  patchUnwrappedDesktop =
     {
-      baseUnwrapped ? pkgs.t3code.unwrapped,
+      baseDesktop ? llmAgentsPackages.t3code.unwrapped.desktop,
       enableDesktopAction ? true,
       enableShortcut ? true,
       shortcutAccelerator ? "CmdOrCtrl+Alt+N",
@@ -42,13 +43,13 @@ rec {
       };
     in
     pkgs.stdenvNoCC.mkDerivation {
-      pname = "${baseUnwrapped.pname or "t3code-unwrapped"}-new-window";
-      version = baseUnwrapped.version;
+      pname = "${baseDesktop.pname or "t3code"}-new-window-desktop";
+      version = baseDesktop.version or "0";
 
       dontUnpack = true;
       dontConfigure = true;
       dontBuild = true;
-      dontPatchShebangs = true;
+      dontFixup = true;
       preferLocalBuild = true;
 
       nativeBuildInputs = [
@@ -61,7 +62,7 @@ rec {
         runHook preInstall
 
         mkdir -p "$out"
-        lndir -silent "${baseUnwrapped}" "$out"
+        lndir -silent "${baseDesktop}" "$out"
 
         mainBundle="$out/libexec/t3code/apps/desktop/dist-electron/main.cjs"
         if [ ! -e "$mainBundle" ]; then
@@ -94,9 +95,9 @@ rec {
           exit 1
         fi
 
-        electronBin="$(grep -aoE '/nix/store/[0-9a-z]+-electron-[^/[:cntrl:]]+/bin/electron' "${baseUnwrapped}/bin/t3code-desktop" | head -n1 || true)"
+        electronBin="$(grep -aoE '/nix/store/[0-9a-z]+-electron-[^/[:cntrl:]]+/bin/electron' "${baseDesktop}/bin/t3code-desktop" | head -n1 || true)"
         if [ -z "$electronBin" ] || [ ! -x "$electronBin" ]; then
-          echo "ERROR: could not extract electron binary path from ${baseUnwrapped}/bin/t3code-desktop" >&2
+          echo "ERROR: could not extract electron binary path from ${baseDesktop}/bin/t3code-desktop" >&2
           exit 1
         fi
 
@@ -108,13 +109,13 @@ rec {
         runHook postInstall
       '';
 
-      passthru = baseUnwrapped.passthru or { };
-      meta = baseUnwrapped.meta or { };
+      passthru = baseDesktop.passthru or { };
+      meta = baseDesktop.meta or { };
     };
 
-  patchPackage =
+  patchT3code =
     {
-      basePackage ? pkgs.t3code,
+      baseT3code ? llmAgentsPackages.t3code,
       t3codeArgs ? { },
       enableDesktopAction ? true,
       enableShortcut ? true,
@@ -122,8 +123,8 @@ rec {
       strictPatches ? false,
     }:
     let
-      patchedUnwrapped = patchUnwrapped {
-        baseUnwrapped = basePackage.unwrapped;
+      patchedDesktop = patchUnwrappedDesktop {
+        baseDesktop = baseT3code.unwrapped.desktop;
         inherit
           enableDesktopAction
           enableShortcut
@@ -131,12 +132,40 @@ rec {
           strictPatches
           ;
       };
+      patchedUnwrapped = baseT3code.unwrapped // {
+        desktop = patchedDesktop;
+      };
     in
-    basePackage.override (
+    baseT3code.override (
       {
         t3code-unwrapped = patchedUnwrapped;
-        t3code-resource-monitor = basePackage.resourceMonitor;
       }
       // t3codeArgs
     );
+
+  patchDesktop =
+    {
+      baseT3code ? llmAgentsPackages.t3code,
+      baseDesktop ? llmAgentsPackages.t3code-desktop,
+      t3codeArgs ? { },
+      enableDesktopAction ? true,
+      enableShortcut ? true,
+      shortcutAccelerator ? "CmdOrCtrl+Alt+N",
+      strictPatches ? false,
+    }:
+    let
+      patchedT3code = patchT3code {
+        inherit
+          baseT3code
+          t3codeArgs
+          enableDesktopAction
+          enableShortcut
+          shortcutAccelerator
+          strictPatches
+          ;
+      };
+    in
+    baseDesktop.override {
+      t3code = patchedT3code;
+    };
 }

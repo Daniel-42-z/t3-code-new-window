@@ -1,60 +1,47 @@
-# T3 Code Desktop Linux — New Window
+# t3-code-new-window
 
-Declarative Nix flake layered on top of `nixpkgs`'s `t3code` package that adds **New Window** support (opening a fresh window in the **same running T3 Code session**) on Linux:
+Nix flake wrapping [`llm-agents.nix`](https://github.com/numtide/llm-agents.nix)'s `t3code-desktop` package to add multi-window support in the same running T3 Code session:
 
-- **Desktop launcher action**: `[Desktop Action new-window]` in `t3code.desktop` (`t3code-desktop --t3code-new-window`), handled in `DesktopClerk`'s `second-instance` listener.
-- **Shortcut key & File menu**: **File → New Window** (`Ctrl+Alt+N` / `CmdOrCtrl+Alt+N`) and **File → Close Window** so individual windows can be opened and closed independently.
-- **Multi-window main-process support**: Updates `ElectronWindow`, `DesktopWindow`, `PreviewManager`, and window-scoped IPC handlers (`pasteAsText`, `revealWindow`, `syncHtmlFullscreen`, zoom/reload/DevTools) so multiple windows share the same local backend cleanly.
+- **Desktop launcher action:** `New Window` (`[Desktop Action new-window]` in `t3code.desktop`, invoking `t3code-desktop --t3code-new-window`).
+- **Shortcut & menu items:** `Ctrl+Alt+N` (`CmdOrCtrl+Alt+N`) intercepted in Electron's `before-input-event` (ahead of the web client's `mod+alt+n` handler), plus **File → New Window** and **File → Close Window**.
+- **No injected web UI chrome:** leaves the React renderer DOM untouched.
 
-Patching is fast (no upstream `pnpm` rebuild; patches `dist-electron/main.cjs` via `lndir` + `makeBinaryWrapper`) and drift-safe: each patch emits a status in `share/t3code-new-window/patch-report.json`, and `[Desktop Action new-window]` is automatically omitted if an upstream update drifts.
+## Usage
 
-## Usage in NixOS / Home Manager
+### Run directly
 
-Add this flake as an input in your `flake.nix`:
+```bash
+nix run github:Daniel-42-z/t3-code-new-window
+```
+
+### Flake input
 
 ```nix
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    t3-code-new-window.url = "github:Daniel-42-z/t3-code-new-window";
+    llm-agents.url = "github:numtide/llm-agents.nix";
+    t3code-new-window = {
+      url = "github:Daniel-42-z/t3-code-new-window";
+      inputs.llm-agents.follows = "llm-agents";
+    };
   };
 }
 ```
 
-### Option 1: Direct package
+Then install `inputs.t3code-new-window.packages.${system}.t3code-desktop` (and `inputs.llm-agents.packages.${system}.t3code` or `inputs.t3code-new-window.packages.${system}.t3code` for the `t3` CLI).
 
-```nix
-environment.systemPackages = [
-  inputs.t3-code-new-window.packages.${pkgs.stdenv.hostPlatform.system}.default
-];
-```
+### Customizing options
 
-### Option 2: Overlay
+Use `overlays.default` and `pkgs.t3codeNewWindowLib.patchDesktop` (or `patchT3code`) to customize:
 
-```nix
-nixpkgs.overlays = [ inputs.t3-code-new-window.overlays.default ];
-# Then use pkgs.t3code
-```
+- `enableDesktopAction` (default: `true`)
+- `enableShortcut` (default: `true`)
+- `shortcutAccelerator` (default: `"CmdOrCtrl+Alt+N"`)
+- `strictPatches` (default: `false`)
 
-### Customizing patch options
-
-Using the overlay's `pkgs.t3codeNewWindowLib`:
-
-```nix
-(pkgs.t3codeNewWindowLib.patchPackage {
-  strictPatches = true; # fail build if upstream drifts
-  enableDesktopAction = true;
-  enableShortcut = true;
-  shortcutAccelerator = "CmdOrCtrl+Alt+N";
-  t3codeArgs = {
-    enableClaude = true;
-  };
-})
-```
-
-## Development & Verification
+## Verification
 
 ```bash
 nix flake check
-nix build .#t3code
+nix build .#t3code-desktop
 ```

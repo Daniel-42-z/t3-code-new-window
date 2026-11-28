@@ -1,14 +1,16 @@
 {
-  description = "T3 Code Linux package with New Window desktop action and Ctrl+Alt+N shortcut";
+  description = "T3 Code Desktop (from llm-agents.nix) with New Window desktop action and Ctrl+Alt+N shortcut";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    llm-agents.url = "github:numtide/llm-agents.nix";
+    nixpkgs.follows = "llm-agents/nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
   outputs =
     {
       self,
+      llm-agents,
       nixpkgs,
       flake-utils,
     }:
@@ -25,19 +27,22 @@
           inherit system;
         };
 
+        llmAgentsPackages = llm-agents.packages.${system};
+
         patchLib = import ./nix/patch-t3code.nix {
-          inherit pkgs;
+          inherit pkgs llmAgentsPackages;
           repoRoot = self;
         };
 
-        t3code = patchLib.patchPackage { };
-        t3code-strict = patchLib.patchPackage { strictPatches = true; };
+        t3code = patchLib.patchT3code { };
+        t3code-desktop = patchLib.patchDesktop { };
+        t3code-desktop-strict = patchLib.patchDesktop { strictPatches = true; };
       in
       {
         packages = {
-          default = t3code;
-          inherit t3code;
-          t3code-unwrapped = t3code.unwrapped;
+          default = t3code-desktop;
+          inherit t3code t3code-desktop;
+          t3code-unwrapped-desktop = t3code.unwrapped.desktop;
         };
 
         checks = {
@@ -49,13 +54,13 @@
             touch "$out"
           '';
 
-          verify-t3code = pkgs.runCommand "verify-t3code-new-window" {
+          verify-t3code-desktop = pkgs.runCommand "verify-t3code-desktop-new-window" {
             nativeBuildInputs = [ pkgs.nodejs ];
           } ''
             node ${self}/scripts/verify-patch-report.mjs \
               --strict \
-              --desktop "${t3code-strict}/share/applications/t3code.desktop" \
-              "${t3code-strict}/share/t3code-new-window/patch-report.json"
+              --desktop "${t3code-desktop-strict}/share/applications/t3code.desktop" \
+              "${t3code-desktop-strict}/share/t3code-new-window/patch-report.json"
             touch "$out"
           '';
         };
@@ -71,15 +76,17 @@
     )
     // {
       overlays.default =
-        final: prev:
+        final: _prev:
         let
           patchLib = import ./nix/patch-t3code.nix {
             pkgs = final;
+            llmAgentsPackages = llm-agents.packages.${final.stdenv.hostPlatform.system};
             repoRoot = self;
           };
         in
         {
-          t3code = patchLib.patchPackage { basePackage = prev.t3code; };
+          t3code = patchLib.patchT3code { };
+          t3code-desktop = patchLib.patchDesktop { };
           t3codeNewWindowLib = patchLib;
         };
     };

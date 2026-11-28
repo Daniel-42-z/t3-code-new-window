@@ -20,7 +20,7 @@ export function applyElectronWindowMultiPatch(source) {
 
   const match = findUniqueMatch(
     source,
-    /clearMain:\s*fn\("ElectronWindow\.clearMain"\)\(function\(([A-Za-z_$][\w$]*)\)\s*\{\s*return\s+update\$2\(\s*mainWindowRef\s*,\s*\(([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*if\s*\(\s*isNone\(\2\)\s*\)\s*return\s+\2;\s*if\s*\(\s*isSome\(\1\)\s*&&\s*\2\.value\s*!==\s*\1\.value\s*\)\s*return\s+\2;\s*(return\s+none\$1\(\)\s*;)\s*\}\s*\);\s*\}\)/g,
+    /clearMain:\s*fn\("ElectronWindow\.clearMain"\)\(function\(([A-Za-z_$][\w$]*)\)\s*\{\s*return\s+(update(?:\$\d+)?)\(\s*mainWindowRef\s*,\s*\(([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*if\s*\(\s*isNone\(\3\)\s*\)\s*return\s+\3;\s*if\s*\(\s*isSome\(\1\)\s*&&\s*\3\.value\s*!==\s*\1\.value\s*\)\s*return\s+\3;\s*(return\s+(none(?:\$\d+)?)\(\)\s*;)\s*\}\s*\);\s*\}\)/g,
   );
   if (!match) {
     return {
@@ -30,11 +30,11 @@ export function applyElectronWindowMultiPatch(source) {
     };
   }
 
-  const [fullMatch, , currentVar, returnNoneStmt] = match;
+  const [fullMatch, , , currentVar, returnNoneStmt, noneFn] = match;
   const replacement =
     `${marker}` +
     `const __t3NextMain = electron.BrowserWindow.getAllWindows().find((candidate) => candidate !== ${currentVar}.value && !candidate.isDestroyed() && !auxiliaryWindows.has(candidate)); ` +
-    `return __t3NextMain ? some(__t3NextMain) : none$1();`;
+    `return __t3NextMain ? some(__t3NextMain) : ${noneFn}();`;
 
   const updatedMatch = fullMatch.replace(returnNoneStmt, replacement);
   const updated =
@@ -50,23 +50,23 @@ export function applyPreviewManagerMultiPatch(source) {
 
   const refMatch = findUniqueMatch(
     source,
-    /(const annotationThemeRef = yield\* make\$88\(DEFAULT_ANNOTATION_THEME\);\s*const annotationSendEnabled = [^;]+;\s*const mainWindowRef = yield\* make\$88\(none\$1\(\)\);)/g,
+    /(const annotationThemeRef = yield\* (make(?:\$\d+)?)\(DEFAULT_ANNOTATION_THEME\);\s*const annotationSendEnabled = [^;]+;\s*const mainWindowRef = yield\* \2\((none(?:\$\d+)?)\(\)\);)/g,
   );
   const throttleMatch = findUniqueMatch(
     source,
-    /(const setFrameCaptureBackgroundThrottling = fnUntraced\(function\* \(enabled\) \{\s*const mainWindow = yield\* get\$4\(mainWindowRef\);\s*if \(isNone\(mainWindow\)\) return;\s*yield\* setWindowBackgroundThrottling\(mainWindow\.value, enabled\);\s*\}\);)/g,
+    /(const setFrameCaptureBackgroundThrottling = fnUntraced\(function\* \(enabled\) \{\s*const mainWindow = yield\* (get(?:\$\d+)?)\(mainWindowRef\);\s*if \(isNone\(mainWindow\)\) return;\s*yield\* setWindowBackgroundThrottling\(mainWindow\.value, enabled\);\s*\}\);)/g,
   );
   const setMainMatch = findUniqueMatch(
     source,
-    /(yield\* set\$2\(mainWindowRef, some\(window\)\);\s*currentMainWindow = window;\s*frameCaptureWindowOpen = true;\s*window\.once\("closed", \(\) => \{\s*if \(currentMainWindow !== window\) return;\s*currentMainWindow = void 0;\s*frameCaptureWindowOpen = false;\s*mainWindowCleanupFiber = runFork\(all\$1\(\[closeAllPictureInPicture\(\), stopAllRecordings\(\)\], \{\s*concurrency: "unbounded",\s*discard: true\s*\}\)\.pipe\(ignore\$1\)\);\s*\}\);)/g,
+    /(yield\* (set(?:\$\d+)?)\(mainWindowRef, some\(window\)\);\s*currentMainWindow = window;\s*frameCaptureWindowOpen = true;\s*window\.once\("closed", \(\) => \{\s*if \(currentMainWindow !== window\) return;\s*currentMainWindow = void 0;\s*frameCaptureWindowOpen = false;\s*mainWindowCleanupFiber = runFork\((all(?:\$\d+)?)\(\[closeAllPictureInPicture\(\), stopAllRecordings\(\)\], \{\s*concurrency: "unbounded",\s*discard: true\s*\}\)\.pipe\((ignore(?:\$\d+)?)\)\);\s*\}\);)/g,
   );
   const registerMatch = findUniqueMatch(
     source,
-    /(const registerWebviewUnlocked = fn\("PreviewManager\.registerWebviewUnlocked"\)\([\s\S]{0,600}?const wc = electron\.webContents\.fromId\(webContentsId\);\s*const mainWindow = yield\* get\$4\(mainWindowRef\);\s*)(if \(!wc \|\| wc\.isDestroyed\(\) \|\| wc\.getType\(\) !== "webview" \|\| isSome\(mainWindow\) && wc\.hostWebContents !== mainWindow\.value\.webContents\))/g,
+    /(const registerWebviewUnlocked = fn\("PreviewManager\.registerWebviewUnlocked"\)\([\s\S]{0,600}?const wc = electron\.webContents\.fromId\(webContentsId\);\s*const mainWindow = yield\* (get(?:\$\d+)?)\(mainWindowRef\);\s*)(if \(!wc \|\| wc\.isDestroyed\(\) \|\| wc\.getType\(\) !== "webview" \|\| isSome\(mainWindow\) && wc\.hostWebContents !== mainWindow\.value\.webContents\))/g,
   );
   const voiceMatch = findUniqueMatch(
     source,
-    /(const onVoiceEvent = \(_event, value\) => \{[\s\S]{0,400}?runFork\(gen\(function\* \(\) \{\s*)(const window = yield\* get\$4\(mainWindowRef\);\s*if \(isNone\(window\) \|\| window\.value\.isDestroyed\(\)\) return;\s*yield\* attempt\(\{\s*operation: "annotationVoice\.forward",\s*tabId\s*\}, \(\) => window\.value\.webContents\.send\(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded\.value\)\)\.pipe\(ignore\$1\);)/g,
+    /(const onVoiceEvent = \(_event, value\) => \{[\s\S]{0,400}?runFork\(gen\(function\* \(\) \{\s*)(const window = yield\* (get(?:\$\d+)?)\(mainWindowRef\);\s*if \(isNone\(window\) \|\| window\.value\.isDestroyed\(\)\) return;\s*yield\* attempt\(\{\s*operation: "annotationVoice\.forward",\s*tabId\s*\}, \(\) => window\.value\.webContents\.send\(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded\.value\)\)\.pipe\((ignore(?:\$\d+)?)\);)/g,
   );
 
   if (!refMatch || !throttleMatch || !setMainMatch || !registerMatch || !voiceMatch) {
@@ -76,6 +76,14 @@ export function applyPreviewManagerMultiPatch(source) {
       content: source,
     };
   }
+
+  const noneFn = refMatch[3];
+  const getFn = throttleMatch[2];
+  const setFn = setMainMatch[2];
+  const allFn = setMainMatch[3];
+  const ignoreFn = setMainMatch[4];
+  const voiceGetFn = voiceMatch[3];
+  const voiceIgnoreFn = voiceMatch[4];
 
   let updated = source;
   updated = updated.replace(
@@ -89,7 +97,7 @@ export function applyPreviewManagerMultiPatch(source) {
       `\t\t\tif (!win.isDestroyed()) yield* setWindowBackgroundThrottling(win, enabled);\n` +
       `\t\t}\n` +
       `\t\tif (mainWindows.size === 0) {\n` +
-      `\t\t\tconst mainWindow = yield* get$4(mainWindowRef);\n` +
+      `\t\t\tconst mainWindow = yield* ${getFn}(mainWindowRef);\n` +
       `\t\t\tif (isSome(mainWindow)) yield* setWindowBackgroundThrottling(mainWindow.value, enabled);\n` +
       `\t\t}\n` +
       `\t});`,
@@ -97,7 +105,7 @@ export function applyPreviewManagerMultiPatch(source) {
   updated = updated.replace(
     setMainMatch[1],
     `mainWindows.add(window);\n` +
-      `\t\t\tyield* set$2(mainWindowRef, some(window));\n` +
+      `\t\t\tyield* ${setFn}(mainWindowRef, some(window));\n` +
       `\t\t\tcurrentMainWindow = window;\n` +
       `\t\t\tframeCaptureWindowOpen = true;\n` +
       `\t\t\twindow.once("closed", () => {\n` +
@@ -107,33 +115,33 @@ export function applyPreviewManagerMultiPatch(source) {
       `\t\t\t\t\tif (currentMainWindow === window) {\n` +
       `\t\t\t\t\t\tconst nextWindow = mainWindows.values().next().value;\n` +
       `\t\t\t\t\t\tcurrentMainWindow = nextWindow;\n` +
-      `\t\t\t\t\t\trunFork(set$2(mainWindowRef, some(nextWindow)));\n` +
+      `\t\t\t\t\t\trunFork(${setFn}(mainWindowRef, some(nextWindow)));\n` +
       `\t\t\t\t\t}\n` +
       `\t\t\t\t\treturn;\n` +
       `\t\t\t\t}\n` +
       `\t\t\t\tcurrentMainWindow = void 0;\n` +
       `\t\t\t\tframeCaptureWindowOpen = false;\n` +
-      `\t\t\t\trunFork(set$2(mainWindowRef, none$1()));\n` +
-      `\t\t\t\tmainWindowCleanupFiber = runFork(all$1([closeAllPictureInPicture(), stopAllRecordings()], {\n` +
+      `\t\t\t\trunFork(${setFn}(mainWindowRef, ${noneFn}()));\n` +
+      `\t\t\t\tmainWindowCleanupFiber = runFork(${allFn}([closeAllPictureInPicture(), stopAllRecordings()], {\n` +
       `\t\t\t\t\tconcurrency: "unbounded",\n` +
       `\t\t\t\t\tdiscard: true\n` +
-      `\t\t\t\t}).pipe(ignore$1));\n` +
+      `\t\t\t\t}).pipe(${ignoreFn}));\n` +
       `\t\t\t});`,
   );
   updated = updated.replace(
-    registerMatch[2],
+    registerMatch[3],
     `const __t3HasHostWindow = mainWindows.size > 0 ? [...mainWindows].some((candidate) => !candidate.isDestroyed() && candidate.webContents === wc?.hostWebContents) : isNone(mainWindow) || wc?.hostWebContents === mainWindow.value.webContents;\n` +
       `\t\tif (!wc || wc.isDestroyed() || wc.getType() !== "webview" || !__t3HasHostWindow)`,
   );
   updated = updated.replace(
     voiceMatch[2],
     `const __t3HostWindow = wc.hostWebContents ? electron.BrowserWindow.fromWebContents(wc.hostWebContents) : null;\n` +
-      `\t\t\t\t\tconst window = __t3HostWindow && !__t3HostWindow.isDestroyed() ? some(__t3HostWindow) : yield* get$4(mainWindowRef);\n` +
+      `\t\t\t\t\tconst window = __t3HostWindow && !__t3HostWindow.isDestroyed() ? some(__t3HostWindow) : yield* ${voiceGetFn}(mainWindowRef);\n` +
       `\t\t\t\t\tif (isNone(window) || window.value.isDestroyed()) return;\n` +
       `\t\t\t\t\tyield* attempt({\n` +
       `\t\t\t\t\t\toperation: "annotationVoice.forward",\n` +
       `\t\t\t\t\t\ttabId\n` +
-      `\t\t\t\t\t}, () => window.value.webContents.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value)).pipe(ignore$1);`,
+      `\t\t\t\t\t}, () => window.value.webContents.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value)).pipe(${voiceIgnoreFn});`,
   );
 
   if (updated === source) {
@@ -162,7 +170,7 @@ export function applyWindowIpcMultiPatch(source) {
   );
   const fsMatch = findUniqueMatch(
     source,
-    /(const syncHtmlFullscreen = makeIpcMethod\(\{\s*channel: SYNC_HTML_FULLSCREEN_CHANNEL,\s*payload: Boolean\$2,\s*result: Void,\s*handler: fn\("desktop\.ipc\.window\.syncHtmlFullscreen"\)\(function\* \(fullscreen, event\) \{\s*)(const main = yield\* \(yield\* ElectronWindow\)\.main;\s*if \(event === void 0 \|\| isNone\(main\) \|\| main\.value\.isDestroyed\(\) \|\| main\.value\.webContents\.id !== event\.sender\.id\) return;\s*const window = main\.value;)/g,
+    /(const syncHtmlFullscreen = makeIpcMethod\(\{\s*channel: SYNC_HTML_FULLSCREEN_CHANNEL,\s*payload: Boolean(?:\$\d+)?,\s*result: Void,\s*handler: fn\("desktop\.ipc\.window\.syncHtmlFullscreen"\)\(function\* \(fullscreen, event\) \{\s*)(const main = yield\* \(yield\* ElectronWindow\)\.main;\s*if \(event === void 0 \|\| isNone\(main\) \|\| main\.value\.isDestroyed\(\) \|\| main\.value\.webContents\.id !== event\.sender\.id\) return;\s*const window = main\.value;)/g,
   );
 
   if (!pasteMatch || !revealMatch || !fsMatch) {
@@ -207,25 +215,29 @@ export function applyDesktopWindowMultiPatch(source) {
     source,
     /(const pendingMainReveals = \/\* @__PURE__ \*\/ new WeakMap\(\);)/g,
   );
+  const currentMainMatch = findUniqueMatch(
+    source,
+    /(const currentMainWindow = electronWindow\.currentMainOrFirst\.pipe\((flatMap(?:\$\d+)?)\(withoutSplash\)\);)/g,
+  );
   const createSignatureMatch = findUniqueMatch(
     source,
     /(const createWindow = fn\("desktop\.window\.createWindow"\)\(function\* )\(\)(\s*\{)/g,
   );
   const createBoundsMatch = findUniqueMatch(
     source,
-    /(const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;\s*if \(persistedBounds !== null && initialBounds === DEFAULT_MAIN_WINDOW_SIZE\) yield\* logWindowWarning\("saved main window bounds could not be restored; using defaults"\);\s*if \(yield\* get\$4\(desktopState\.quitting\)\) return none\$1\(\);\s*const window = yield\* electronWindow\.create\(\{\s*)\.\.\.initialBounds,/g,
+    /(const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;\s*if \(persistedBounds !== null && initialBounds === DEFAULT_MAIN_WINDOW_SIZE\) yield\* logWindowWarning\("saved main window bounds could not be restored; using defaults"\);\s*if \(yield\* (get(?:\$\d+)?)\(desktopState\.quitting\)\) return (none(?:\$\d+)?)\(\);\s*const window = yield\* electronWindow\.create\(\{\s*)\.\.\.initialBounds,/g,
   );
   const closedMatch = findUniqueMatch(
     source,
-    /(window\.on\("closed", \(\) => \{\s*if \(!backendHasStarted\) mainClosedDuringStartup = true;\s*clearDevelopmentLoadRetry\(\);\s*clearBoundsPersist\(\);\s*runPromise\(electronWindow\.clearMain\(some\(window\)\)\);\s*\}\);)/g,
+    /(window\.on\("closed", \(\) => \{\s*if \(!backendHasStarted\) mainClosedDuringStartup = true;\s*clearDevelopmentLoadRetry\(\);\s*clearBoundsPersist\(\);\s*(if \(remoteRequestHeaderOwner === window\) \{\s*remoteRequestHeaderOwner = null;\s*detachRemoteRequestHeaders\(\);\s*\}\s*)?runPromise\(electronWindow\.clearMain\(some\(window\)\)\);\s*\}\);)/g,
   );
   const createMainMatch = findUniqueMatch(
     source,
-    /(const createMain = gen\(function\* \(\) \{\s*const window = yield\* createWindow\(\);[\s\S]{0,260}?\}\)\.pipe\(withSpan\$2\("desktop\.window\.createMain"\)\);)/g,
+    /(const createMain = gen\(function\* \(\) \{\s*const window = yield\* createWindow\(\);[\s\S]{0,260}?\}\)\.pipe\((withSpan(?:\$\d+)?)\("desktop\.window\.createMain"\)\);)/g,
   );
   const returnMatch = findUniqueMatch(
     source,
-    /(return DesktopWindow\.of\(\{\s*createMain: createMain\.pipe\(flatMap\$1\(requireWindow\)\),)/g,
+    /(return DesktopWindow\.of\(\{\s*createMain: createMain\.pipe\((flatMap(?:\$\d+)?)\(requireWindow\)\),)/g,
   );
   const zoomAndCmdMatch = findUniqueMatch(
     source,
@@ -234,6 +246,7 @@ export function applyDesktopWindowMultiPatch(source) {
 
   if (
     !headerMatch ||
+    !currentMainMatch ||
     !createSignatureMatch ||
     !createBoundsMatch ||
     !closedMatch ||
@@ -248,10 +261,52 @@ export function applyDesktopWindowMultiPatch(source) {
     };
   }
 
+  const flatMapFn = currentMainMatch[2];
+  const getFn = createBoundsMatch[2];
+  const noneFn = createBoundsMatch[3];
+  const withSpanFn = createMainMatch[2];
+  const hasRemoteHeaderOwner = Boolean(closedMatch[2]);
+
+  const stripHeadersMatch = hasRemoteHeaderOwner
+    ? findUniqueMatch(
+        source,
+        /(function stripDesktopOriginHeaders\(policy, details\) \{\s*)(if \(details\.webContentsId !== policy\.mainWebContentsId\) return void 0;)/g,
+      )
+    : null;
+  const installHeadersMatch = hasRemoteHeaderOwner
+    ? findUniqueMatch(
+        source,
+        /(const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy\(window\.webContents\.session, \{\s*desktopOrigin: [^,]+,\s*)(mainWebContentsId: window\.webContents\.id,)/g,
+      )
+    : null;
+
+  if (hasRemoteHeaderOwner && (!stripHeadersMatch || !installHeadersMatch)) {
+    return {
+      status: "drift",
+      reason: "Could not uniquely locate remote request header policy hooks in dist-electron/main.cjs",
+      content: source,
+    };
+  }
+
   let updated = source;
+  if (hasRemoteHeaderOwner) {
+    updated = updated.replace(
+      stripHeadersMatch[0],
+      `${stripHeadersMatch[1]}if (policy.mainWebContentsIds ? !policy.mainWebContentsIds.has(details.webContentsId) : details.webContentsId !== policy.mainWebContentsId) return void 0;`,
+    );
+    updated = updated.replace(
+      installHeadersMatch[0],
+      `${installHeadersMatch[1]}${installHeadersMatch[2]}\n\t\t\tmainWebContentsIds: appWindowWebContentsIds,`,
+    );
+  }
+
   updated = updated.replace(
     headerMatch[1],
-    `${headerMatch[1]}\n\t${marker}\n\tconst appWindows = /* @__PURE__ */ new Set();`,
+    `${headerMatch[1]}\n\t${marker}\n\tconst appWindows = /* @__PURE__ */ new Set();\n\tconst appWindowWebContentsIds = /* @__PURE__ */ new Set();`,
+  );
+  updated = updated.replace(
+    currentMainMatch[1],
+    `${currentMainMatch[1]}\n\tconst __t3FocusedMainWindow = electronWindow.focusedMainOrFirst.pipe(${flatMapFn}(withoutSplash));`,
   );
   updated = updated.replace(
     createSignatureMatch[0],
@@ -280,18 +335,34 @@ export function applyDesktopWindowMultiPatch(source) {
       `\t\t\treturn { ...initialBounds, x: nextX, y: nextY };\n` +
       `\t\t})(),`,
   );
+
+  const remoteHeaderCloseBlock = hasRemoteHeaderOwner
+    ? `\t\t\tif (remoteRequestHeaderOwner === window) {\n` +
+      `\t\t\t\tif (appWindows.size === 0) {\n` +
+      `\t\t\t\t\tremoteRequestHeaderOwner = null;\n` +
+      `\t\t\t\t\tdetachRemoteRequestHeaders();\n` +
+      `\t\t\t\t} else {\n` +
+      `\t\t\t\t\tremoteRequestHeaderOwner = appWindows.values().next().value ?? null;\n` +
+      `\t\t\t\t}\n` +
+      `\t\t\t}\n`
+    : "";
+
   updated = updated.replace(
     closedMatch[1],
-    `appWindows.add(window);\n` +
+    `const __t3WindowWebContentsId = window.webContents.id;\n` +
+      `\t\tappWindows.add(window);\n` +
+      `\t\tappWindowWebContentsIds.add(__t3WindowWebContentsId);\n` +
       `\t\twindow.on("focus", () => {\n` +
       `\t\t\tflushMainWindowBounds = flushBoundsPersist;\n` +
       `\t\t\trunPromise(electronWindow.setMain(window));\n` +
       `\t\t});\n` +
       `\t\twindow.on("closed", () => {\n` +
       `\t\t\tappWindows.delete(window);\n` +
+      `\t\t\tappWindowWebContentsIds.delete(__t3WindowWebContentsId);\n` +
       `\t\t\tif (!backendHasStarted && appWindows.size === 0) mainClosedDuringStartup = true;\n` +
       `\t\t\tclearDevelopmentLoadRetry();\n` +
       `\t\t\tclearBoundsPersist();\n` +
+      remoteHeaderCloseBlock +
       `\t\t\trunPromise(electronWindow.clearMain(some(window)));\n` +
       `\t\t});`,
   );
@@ -299,8 +370,8 @@ export function applyDesktopWindowMultiPatch(source) {
     createMainMatch[1],
     `${createMainMatch[1]}\n` +
       `\tconst openNewWindow = gen(function* () {\n` +
-      `\t\tif (yield* get$4(desktopState.quitting)) return none$1();\n` +
-      `\t\tif (yield* waitingForBackend) return none$1();\n` +
+      `\t\tif (yield* ${getFn}(desktopState.quitting)) return ${noneFn}();\n` +
+      `\t\tif (yield* waitingForBackend) return ${noneFn}();\n` +
       `\t\tconst window = yield* createWindow({ cascade: true });\n` +
       `\t\tif (isSome(window)) {\n` +
       `\t\t\tyield* electronWindow.setMain(window.value);\n` +
@@ -309,7 +380,7 @@ export function applyDesktopWindowMultiPatch(source) {
       `\t\t\tyield* revealMain(window.value);\n` +
       `\t\t}\n` +
       `\t\treturn window;\n` +
-      `\t}).pipe(mainWindowMutex.withPermits(1), withSpan$2("desktop.window.openNewWindow"));`,
+      `\t}).pipe(mainWindowMutex.withPermits(1), ${withSpanFn}("desktop.window.openNewWindow"));`,
   );
   updated = updated.replace(
     returnMatch[1],
@@ -317,7 +388,7 @@ export function applyDesktopWindowMultiPatch(source) {
   );
   updated = updated.replace(
     zoomAndCmdMatch[0],
-    `${zoomAndCmdMatch[1]}focusedMainWindow${zoomAndCmdMatch[2]}focusedMainWindow${zoomAndCmdMatch[3]}`,
+    `${zoomAndCmdMatch[1]}__t3FocusedMainWindow${zoomAndCmdMatch[2]}__t3FocusedMainWindow${zoomAndCmdMatch[3]}`,
   );
 
   return { status: "applied", content: updated };
@@ -341,13 +412,19 @@ export function applySecondInstancePatch(source) {
     };
   }
 
+  const catchMatch = source
+    .slice(Math.max(0, match.index - 2000), match.index)
+    .match(/\.pipe\((catchCause(?:\$\d+)?)\(\(cause\) => (logWarning(?:\$\d+)?)\(/);
+  const catchCauseFn = catchMatch?.[1] ?? "catchCause$2";
+  const logWarningFn = catchMatch?.[2] ?? "logWarning$5";
+
   const [fullMatch, prefix, argvName, revealBlock] = match;
   const replacement =
     `${prefix}${marker}` +
     `if (${argvName}?.some((value) => value === "--new-window" || value === "--t3code-new-window")) {\n` +
     `\t\t\t\trunPromise(gen(function* () {\n` +
     `\t\t\t\t\tyield* (yield* DesktopWindow).openNewWindow;\n` +
-    `\t\t\t\t}).pipe(catchCause$2((cause) => logWarning$5("Could not open new window", cause))));\n` +
+    `\t\t\t\t}).pipe(${catchCauseFn}((cause) => ${logWarningFn}("Could not open new window", cause))));\n` +
     `\t\t\t\treturn;\n` +
     `\t\t\t}\n` +
     `\t\t\t${revealBlock}`;
@@ -369,7 +446,7 @@ export function applyAppMenuNewWindowPatch(source, options = {}) {
   );
   const fileMenuMatch = findUniqueMatch(
     source,
-    /(template\.push\(\{\s*label:\s*"File",\s*submenu:\s*\[\s*)(\.\.\.environment\.platform === "darwin" \? \[\] : \[\{\s*label: "Settings\.\.\.",\s*accelerator: "CmdOrCtrl\+,",\s*click: settingsClick\s*\}, \{ type: "separator" \}\],[\s\S]{0,400}?)(environment\.platform === "darwin" \? \{\s*label: "Close Window",\s*click: \(_item, window\) => window\?\.close\(\)\s*\} : \{ role: "quit" \})/g,
+    /(template\.push\(\{\s*label:\s*(?:"File"|m\(msg\("File"[^)]*\)\)),\s*submenu:\s*\[\s*)(\.\.\.environment\.platform === "darwin" \? \[\] : \[\{\s*label: (?:"Settings\.\.\."|m\(msg\("Settings\.\.\."[^)]*\)\)),\s*accelerator: "CmdOrCtrl\+,",\s*click: settingsClick\s*\}, \{ type: "separator" \}\],[\s\S]{0,500}?)environment\.platform === "darwin" \? (\{\s*label: (?:"Close Window"|m\(msg\("Close Window"[^)]*\)\)),\s*click: \(_item, window\) => window\?\.close\(\)\s*\}) : (\{\s*role: "quit"(?:[^{}]|\{[^{}]*\})*\})/g,
   );
 
   if (!clickMatch || !fileMenuMatch) {
@@ -391,19 +468,18 @@ export function applyAppMenuNewWindowPatch(source, options = {}) {
 
   const accelPart = accelerator ? `accelerator: ${JSON.stringify(accelerator)}, ` : "";
   const newWindowItem = `{ label: "New Window", ${accelPart}click: newWindowClick }, `;
+  const closeItem = fileMenuMatch[3];
+  const quitItem = fileMenuMatch[4];
   const closeAndQuitItems =
-    `{ label: "Close Window", click: (_item, window) => window?.close() },\n` +
-    `\t\t\t\t...(environment.platform === "darwin" ? [] : [{ role: "quit" }])`;
+    `${closeItem},\n` +
+    `\t\t\t\t...(environment.platform === "darwin" ? [] : [${quitItem}])`;
 
   let updated = source;
   updated = updated.replace(clickMatch[1], newWindowHandler);
 
   const reFileMenuMatch = findUniqueMatch(
     updated,
-    new RegExp(
-      `(${escapeRegExp(fileMenuMatch[1])})(${escapeRegExp(fileMenuMatch[2])})(${escapeRegExp(fileMenuMatch[3])})`,
-      "g",
-    ),
+    new RegExp(escapeRegExp(fileMenuMatch[0]), "g"),
   );
   if (!reFileMenuMatch) {
     return {
@@ -413,12 +489,11 @@ export function applyAppMenuNewWindowPatch(source, options = {}) {
     };
   }
 
+  const replacementMenu =
+    fileMenuMatch[1] + newWindowItem + fileMenuMatch[2] + closeAndQuitItems;
   updated =
     updated.slice(0, reFileMenuMatch.index) +
-    reFileMenuMatch[1] +
-    newWindowItem +
-    reFileMenuMatch[2] +
-    closeAndQuitItems +
+    replacementMenu +
     updated.slice(reFileMenuMatch.index + reFileMenuMatch[0].length);
 
   return { status: "applied", content: updated };
@@ -500,7 +575,7 @@ export function applyWindowShortcutNewWindowPatch(source, options = {}) {
 
   const match = findUniqueMatch(
     source,
-    /(window\.webContents\.on\("before-input-event",\s*\(([A-Za-z_$][\w$]*),\s*([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*quitShortcutHandler\(\2,\s*\3\);\s*)/g,
+    /(window\.webContents\.on\("before-input-event",\s*\(([A-Za-z_$][\w$]*),\s*([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*quitShortcutHandler\(\2,\s*\3\);\s*(?:if\s*\(window\.isDestroyed\(\)\)\s*return;\s*)?)/g,
   );
   if (!match) {
     return {
@@ -510,9 +585,13 @@ export function applyWindowShortcutNewWindowPatch(source, options = {}) {
     };
   }
 
+  const catchMatch = source.match(/\b(catchCause(?:\$\d+)?)\b/);
+  const catchCauseFn = catchMatch?.[1] ?? "catchCause$2";
+
   const [fullMatch, prefix, eventVar, inputVar] = match;
   const injected =
     `${prefix}${marker}\n` +
+    `\t\t\tif (window.isDestroyed()) return;\n` +
     `\t\t\tconst __t3Shortcut = ${JSON.stringify(parsed)};\n` +
     `\t\t\tconst __t3ExpectCtrl = __t3Shortcut.control || (__t3Shortcut.cmdOrCtrl && environment.platform !== "darwin");\n` +
     `\t\t\tconst __t3ExpectMeta = __t3Shortcut.meta || (__t3Shortcut.cmdOrCtrl && environment.platform === "darwin");\n` +
@@ -521,7 +600,7 @@ export function applyWindowShortcutNewWindowPatch(source, options = {}) {
     `\t\t\tif (${inputVar}.type === "keyDown" && !${inputVar}.isComposing && Boolean(${inputVar}.control) === __t3ExpectCtrl && Boolean(${inputVar}.meta) === __t3ExpectMeta && Boolean(${inputVar}.alt) === __t3Shortcut.alt && Boolean(${inputVar}.shift) === __t3Shortcut.shift && __t3KeyMatches) {\n` +
     `\t\t\t\t${eventVar}.preventDefault();\n` +
     `\t\t\t\twindow.webContents.setIgnoreMenuShortcuts(true);\n` +
-    `\t\t\t\tif (!${inputVar}.isAutoRepeat) runPromise(openNewWindow.pipe(catchCause$2((cause) => logWindowWarning("failed to open new window", { cause }))));\n` +
+    `\t\t\t\tif (!${inputVar}.isAutoRepeat) runPromise(openNewWindow.pipe(${catchCauseFn}((cause) => logWindowWarning("failed to open new window", { cause }))));\n` +
     `\t\t\t\treturn;\n` +
     `\t\t\t}\n\t\t\t`;
 

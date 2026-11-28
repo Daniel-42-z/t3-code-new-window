@@ -64,14 +64,18 @@ rec {
         mkdir -p "$out"
         lndir -silent "${baseDesktop}" "$out"
 
-        mainBundle="$out/libexec/t3code/apps/desktop/dist-electron/main.cjs"
+        appDir="$out/libexec/t3code/apps/desktop"
+        mainBundle="$appDir/dist-electron/main.cjs"
         if [ ! -e "$mainBundle" ]; then
           echo "ERROR: expected $mainBundle to exist" >&2
           exit 1
         fi
-        if [ -L "$mainBundle" ]; then
-          cp --remove-destination "$(readlink -f "$mainBundle")" "$mainBundle"
-        fi
+        for rel in package.json dist-electron/boot.cjs dist-electron/main.cjs; do
+          target="$appDir/$rel"
+          if [ -L "$target" ]; then
+            cp --remove-destination "$(readlink -f "$target")" "$target"
+          fi
+        done
         chmod u+w "$mainBundle"
 
         ${pkgs.nodejs}/bin/node ${patchScriptsDir}/patch-bundle.mjs \

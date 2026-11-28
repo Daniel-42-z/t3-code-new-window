@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 const APPLIED_STATUSES = new Set(["applied", "already-applied"]);
 
@@ -45,22 +46,44 @@ export function verifyDesktopFile(desktopContent) {
   }
 }
 
+export function verifyRuntimeEntrypoint(appDir) {
+  const pkgPath = path.join(appDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  const entryRel = typeof pkg.main === "string" && pkg.main.length > 0 ? pkg.main : "dist-electron/main.cjs";
+  const realEntry = fs.realpathSync(path.join(appDir, entryRel));
+  const expectedMain = fs.realpathSync(path.join(appDir, "dist-electron/main.cjs"));
+  const resolvedMain = fs.realpathSync(path.join(path.dirname(realEntry), "main.cjs"));
+  if (resolvedMain !== expectedMain) {
+    throw new Error(
+      `Runtime entrypoint ${entryRel} (${realEntry}) resolves ./main.cjs to ${resolvedMain} instead of patched ${expectedMain}`,
+    );
+  }
+  const mainContent = fs.readFileSync(resolvedMain, "utf8");
+  if (!mainContent.includes("t3code-new-window:")) {
+    throw new Error(`Patched marker missing in runtime main.cjs at ${resolvedMain}`);
+  }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   let strict = false;
   let reportPath = "";
   let desktopPath = "";
+  let appDir = "";
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--strict") strict = true;
     else if (arg === "--desktop") desktopPath = args[++i] ?? "";
+    else if (arg === "--app-dir") appDir = args[++i] ?? "";
     else if (!reportPath) reportPath = arg;
     else throw new Error(`Unexpected argument: ${arg}`);
   }
 
   if (!reportPath) {
-    console.error("Usage: verify-patch-report.mjs [--strict] [--desktop <path>] <patch-report.json>");
+    console.error(
+      "Usage: verify-patch-report.mjs [--strict] [--desktop <path>] [--app-dir <path>] <patch-report.json>",
+    );
     process.exit(1);
   }
 
@@ -79,6 +102,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     });
     if (desktopPath) {
       verifyDesktopFile(fs.readFileSync(desktopPath, "utf8"));
+    }
+    if (appDir) {
+      verifyRuntimeEntrypoint(appDir);
     }
     console.log(
       `Verified patch report (appVersion=${summary.appVersion}, applied=${summary.appliedCount}, drifted=${summary.driftedCount})`,

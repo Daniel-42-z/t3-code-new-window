@@ -35,6 +35,7 @@
         };
 
         t3code = patchLib.patchT3code { };
+        t3code-strict = patchLib.patchT3code { strictPatches = true; };
         t3code-desktop = patchLib.patchDesktop { };
         t3code-desktop-strict = patchLib.patchDesktop { strictPatches = true; };
       in
@@ -60,6 +61,7 @@
             node ${self}/scripts/verify-patch-report.mjs \
               --strict \
               --desktop "${t3code-desktop-strict}/share/applications/t3code.desktop" \
+              --app-dir "${t3code-strict.unwrapped.desktop}/libexec/t3code/apps/desktop" \
               "${t3code-desktop-strict}/share/t3code-new-window/patch-report.json"
             touch "$out"
           '';

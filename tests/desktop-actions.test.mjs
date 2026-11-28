@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { hasDesktopNewWindowPatch, renderDesktopActions } from "../scripts/render-desktop-actions.mjs";
-import { verifyDesktopFile, verifyPatchReport } from "../scripts/verify-patch-report.mjs";
+import { verifyDesktopFile, verifyPatchReport, verifyRuntimeEntrypoint } from "../scripts/verify-patch-report.mjs";
 
 const DESKTOP_SAMPLE = `[Desktop Entry]
 Categories=Development
@@ -114,4 +114,29 @@ test("verifyPatchReport enforces strict mode on drift", () => {
   );
   assert.equal(summary.appliedCount, 6);
   assert.equal(summary.driftedCount, 0);
+});
+
+test("verifyRuntimeEntrypoint rejects boot.cjs symlink into unpatched directory", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-entrypoint-test-"));
+  try {
+    const baseDist = path.join(tmpDir, "base", "dist-electron");
+    const patchedApp = path.join(tmpDir, "patched");
+    const patchedDist = path.join(patchedApp, "dist-electron");
+    fs.mkdirSync(baseDist, { recursive: true });
+    fs.mkdirSync(patchedDist, { recursive: true });
+
+    fs.writeFileSync(path.join(baseDist, "boot.cjs"), 'require("./main.cjs");\n');
+    fs.writeFileSync(path.join(baseDist, "main.cjs"), "// unpatched\n");
+    fs.writeFileSync(path.join(patchedApp, "package.json"), JSON.stringify({ main: "dist-electron/boot.cjs" }));
+    fs.writeFileSync(path.join(patchedDist, "main.cjs"), "/* t3code-new-window:second-instance */\n");
+    fs.symlinkSync(path.join(baseDist, "boot.cjs"), path.join(patchedDist, "boot.cjs"));
+
+    assert.throws(() => verifyRuntimeEntrypoint(patchedApp), /instead of patched/);
+
+    fs.rmSync(path.join(patchedDist, "boot.cjs"));
+    fs.writeFileSync(path.join(patchedDist, "boot.cjs"), 'require("./main.cjs");\n');
+    verifyRuntimeEntrypoint(patchedApp);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

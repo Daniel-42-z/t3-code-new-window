@@ -48,6 +48,7 @@ rec {
       dontUnpack = true;
       dontConfigure = true;
       dontBuild = true;
+      dontPatchShebangs = true;
       preferLocalBuild = true;
 
       nativeBuildInputs = [

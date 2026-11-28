@@ -424,6 +424,111 @@ export function applyAppMenuNewWindowPatch(source, options = {}) {
   return { status: "applied", content: updated };
 }
 
+export function parseShortcutAccelerator(accelerator) {
+  if (typeof accelerator !== "string" || accelerator.trim().length === 0) {
+    return null;
+  }
+
+  const tokens = accelerator
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  const spec = {
+    cmdOrCtrl: false,
+    control: false,
+    meta: false,
+    alt: false,
+    shift: false,
+    key: null,
+    code: null,
+  };
+
+  const keyAliases = {
+    plus: "+",
+    space: " ",
+    return: "enter",
+    esc: "escape",
+    up: "arrowup",
+    down: "arrowdown",
+    left: "arrowleft",
+    right: "arrowright",
+  };
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (lower === "cmdorctrl" || lower === "commandorcontrol") {
+      spec.cmdOrCtrl = true;
+    } else if (lower === "ctrl" || lower === "control") {
+      spec.control = true;
+    } else if (lower === "cmd" || lower === "command" || lower === "meta" || lower === "super") {
+      spec.meta = true;
+    } else if (lower === "alt" || lower === "option" || lower === "altgr") {
+      spec.alt = true;
+    } else if (lower === "shift") {
+      spec.shift = true;
+    } else {
+      if (spec.key !== null) return null;
+      spec.key = keyAliases[lower] ?? lower;
+      if (/^[a-z]$/i.test(token)) {
+        spec.code = `Key${token.toUpperCase()}`;
+      } else if (/^[0-9]$/.test(token)) {
+        spec.code = `Digit${token}`;
+      }
+    }
+  }
+
+  return spec.key ? spec : null;
+}
+
+export function applyWindowShortcutNewWindowPatch(source, options = {}) {
+  const accelerator = options.shortcutAccelerator ?? DEFAULT_SHORTCUT_ACCELERATOR;
+  const marker = "/* t3code-new-window:window-shortcut */";
+  if (source.includes(marker)) {
+    return { status: "already-applied", content: source };
+  }
+
+  const parsed = parseShortcutAccelerator(accelerator);
+  if (!parsed) {
+    return {
+      status: "drift",
+      reason: `Unsupported shortcutAccelerator value: ${JSON.stringify(accelerator)}`,
+      content: source,
+    };
+  }
+
+  const match = findUniqueMatch(
+    source,
+    /(window\.webContents\.on\("before-input-event",\s*\(([A-Za-z_$][\w$]*),\s*([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*quitShortcutHandler\(\2,\s*\3\);\s*)/g,
+  );
+  if (!match) {
+    return {
+      status: "drift",
+      reason: "Could not uniquely locate window before-input-event handler in DesktopWindow",
+      content: source,
+    };
+  }
+
+  const [fullMatch, prefix, eventVar, inputVar] = match;
+  const injected =
+    `${prefix}${marker}\n` +
+    `\t\t\tconst __t3Shortcut = ${JSON.stringify(parsed)};\n` +
+    `\t\t\tconst __t3ExpectCtrl = __t3Shortcut.control || (__t3Shortcut.cmdOrCtrl && environment.platform !== "darwin");\n` +
+    `\t\t\tconst __t3ExpectMeta = __t3Shortcut.meta || (__t3Shortcut.cmdOrCtrl && environment.platform === "darwin");\n` +
+    `\t\t\tconst __t3KeyLower = typeof ${inputVar}.key === "string" ? ${inputVar}.key.toLowerCase() : "";\n` +
+    `\t\t\tconst __t3KeyMatches = __t3KeyLower === __t3Shortcut.key || (__t3Shortcut.code !== null && ${inputVar}.code === __t3Shortcut.code);\n` +
+    `\t\t\tif (${inputVar}.type === "keyDown" && !${inputVar}.isComposing && Boolean(${inputVar}.control) === __t3ExpectCtrl && Boolean(${inputVar}.meta) === __t3ExpectMeta && Boolean(${inputVar}.alt) === __t3Shortcut.alt && Boolean(${inputVar}.shift) === __t3Shortcut.shift && __t3KeyMatches) {\n` +
+    `\t\t\t\t${eventVar}.preventDefault();\n` +
+    `\t\t\t\twindow.webContents.setIgnoreMenuShortcuts(true);\n` +
+    `\t\t\t\tif (!${inputVar}.isAutoRepeat) runPromise(openNewWindow.pipe(catchCause$2((cause) => logWindowWarning("failed to open new window", { cause }))));\n` +
+    `\t\t\t\treturn;\n` +
+    `\t\t\t}\n\t\t\t`;
+
+  const updated = source.slice(0, match.index) + injected + source.slice(match.index + fullMatch.length);
+  return { status: "applied", content: updated };
+}
+
 export const PATCH_DESCRIPTORS = [
   {
     id: "electron-window-multi",
@@ -460,5 +565,11 @@ export const PATCH_DESCRIPTORS = [
     file: "dist-electron/main.cjs",
     flag: "enableShortcut",
     apply: (source, opts) => applyAppMenuNewWindowPatch(source, opts),
+  },
+  {
+    id: "window-shortcut-new-window",
+    file: "dist-electron/main.cjs",
+    flag: "enableShortcut",
+    apply: (source, opts) => applyWindowShortcutNewWindowPatch(source, opts),
   },
 ];

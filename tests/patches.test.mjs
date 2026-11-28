@@ -12,6 +12,7 @@ import {
   applyPreviewManagerMultiPatch,
   applySecondInstancePatch,
   applyWindowIpcMultiPatch,
+  applyWindowShortcutNewWindowPatch,
 } from "../scripts/patches/descriptors.mjs";
 import { patchDesktopAppDir } from "../scripts/patch-bundle.mjs";
 
@@ -158,6 +159,10 @@ function makeDesktopWindow() {
       ...initialBounds,
       minWidth: 400,
     });
+    window.webContents.on("before-input-event", (event, input) => {
+      quitShortcutHandler(event, input);
+      window.webContents.setIgnoreMenuShortcuts((environment.platform === "darwin" ? input.meta : input.control) && !input.alt && !input.shift && input.key.toLowerCase() === "w");
+    });
     window.on("closed", () => {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
@@ -244,6 +249,7 @@ test("all patch descriptors apply cleanly and are idempotent", () => {
     applyDesktopWindowMultiPatch,
     applySecondInstancePatch,
     applyAppMenuNewWindowPatch,
+    applyWindowShortcutNewWindowPatch,
   ];
 
   let source = MAIN_FIXTURE;
@@ -387,4 +393,94 @@ test("patchDesktopAppDir handles drift gracefully when non-strict and fails when
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("applyWindowShortcutNewWindowPatch intercepts Ctrl+Alt+N before renderer and suppresses auto-repeat", () => {
+  const res = applyWindowShortcutNewWindowPatch(MAIN_FIXTURE, {
+    shortcutAccelerator: "CmdOrCtrl+Alt+N",
+  });
+  assert.equal(res.status, "applied");
+
+  const runWindowShortcut = (platform) => {
+    const handlers = {};
+    const ignoreCalls = [];
+    const openCalls = [];
+    const mockWindow = {
+      on: () => {},
+      webContents: {
+        on: (name, fn) => {
+          handlers[name] = fn;
+        },
+        setIgnoreMenuShortcuts: (flag) => ignoreCalls.push(flag),
+      },
+    };
+    const eff = (value) => ({ *[Symbol.iterator]() { return value; } });
+    const ctx = {
+      environment: { platform },
+      desktopState: { quitting: eff(false) },
+      DEFAULT_MAIN_WINDOW_SIZE: { width: 1100, height: 780 },
+      electronWindow: {
+        create: () => eff(mockWindow),
+        setMain: () => eff(undefined),
+        clearMain: () => eff(undefined),
+      },
+      quitShortcutHandler: () => {},
+      catchCause$2: () => (e) => e,
+      logWindowWarning: () => eff(undefined),
+      logWindowInfo: () => eff(undefined),
+      clearDevelopmentLoadRetry: () => {},
+      clearBoundsPersist: () => {},
+      flatMap$1: () => (x) => x,
+      requireWindow: (x) => x,
+      openNewWindow: { pipe: () => "openNewWindowEffect" },
+      runPromise: (e) => openCalls.push(e),
+    };
+    vm.runInNewContext(res.content, ctx);
+    const dw = ctx.makeDesktopWindow();
+    const it = dw.createMain();
+    let step = it.next();
+    while (!step.done) step = it.next(step.value);
+    return { handler: handlers["before-input-event"], ignoreCalls, openCalls };
+  };
+
+  // Linux: Ctrl+Alt+N triggers openNewWindow and prevents default (blocking renderer chat.newWithoutProject)
+  const linux = runWindowShortcut("linux");
+  assert.equal(typeof linux.handler, "function");
+  let prevented = false;
+  linux.handler(
+    { preventDefault: () => { prevented = true; } },
+    { type: "keyDown", key: "n", code: "KeyN", control: true, meta: false, alt: true, shift: false, isAutoRepeat: false, isComposing: false },
+  );
+  assert.equal(prevented, true);
+  assert.deepEqual(linux.ignoreCalls, [true]);
+  assert.deepEqual(linux.openCalls, ["openNewWindowEffect"]);
+
+  // Auto-repeat prevents default (still blocks renderer) without opening another window
+  prevented = false;
+  linux.handler(
+    { preventDefault: () => { prevented = true; } },
+    { type: "keyDown", key: "n", code: "KeyN", control: true, meta: false, alt: true, shift: false, isAutoRepeat: true, isComposing: false },
+  );
+  assert.equal(prevented, true);
+  assert.equal(linux.openCalls.length, 1);
+
+  // Unrelated shortcut Ctrl+N passes through to renderer
+  prevented = false;
+  linux.handler(
+    { preventDefault: () => { prevented = true; } },
+    { type: "keyDown", key: "n", code: "KeyN", control: true, meta: false, alt: false, shift: false, isAutoRepeat: false, isComposing: false },
+  );
+  assert.equal(prevented, false);
+  assert.equal(linux.openCalls.length, 1);
+  assert.equal(linux.ignoreCalls.at(-1), false);
+
+  // macOS: Cmd+Option+N matches via code "KeyN" even when Option+N alters input.key
+  const darwin = runWindowShortcut("darwin");
+  prevented = false;
+  darwin.handler(
+    { preventDefault: () => { prevented = true; } },
+    { type: "keyDown", key: "Dead", code: "KeyN", control: false, meta: true, alt: true, shift: false, isAutoRepeat: false, isComposing: false },
+  );
+  assert.equal(prevented, true);
+  assert.equal(darwin.openCalls.length, 1);
 });

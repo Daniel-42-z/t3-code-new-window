@@ -433,6 +433,15 @@ export function applySecondInstancePatch(source) {
   return { status: "applied", content: updated };
 }
 
+/**
+ * Builds a regex fragment matching a plain string menu label or a Lingui
+ * `m(msg(...))` expression (either call-style or tagged-template).
+ */
+function localizedLabelPattern(label) {
+  const escaped = escapeRegExp(label);
+  return `(?:"${escaped}"|m\\(msg\\("${escaped}"[^)]*\\)\\)|m\\(msg(?:\\([^)]*\\))?\`${escaped}\`\\))`;
+}
+
 export function applyAppMenuNewWindowPatch(source, options = {}) {
   const accelerator = options.shortcutAccelerator ?? DEFAULT_SHORTCUT_ACCELERATOR;
   const marker = "/* t3code-new-window:app-menu */";
@@ -444,9 +453,15 @@ export function applyAppMenuNewWindowPatch(source, options = {}) {
     source,
     /(const settingsClick = \(\) => \{\s*runMenuEffect\("open-settings", dispatchMenuAction\("open-settings"\)\);\s*\};)/g,
   );
+  const fileLabel = localizedLabelPattern("File");
+  const settingsLabel = localizedLabelPattern("Settings...");
+  const closeWindowLabel = localizedLabelPattern("Close Window");
   const fileMenuMatch = findUniqueMatch(
     source,
-    /(template\.push\(\{\s*label:\s*(?:"File"|m\(msg\("File"[^)]*\)\)),\s*submenu:\s*\[\s*)(\.\.\.environment\.platform === "darwin" \? \[\] : \[\{\s*label: (?:"Settings\.\.\."|m\(msg\("Settings\.\.\."[^)]*\)\)),\s*accelerator: "CmdOrCtrl\+,",\s*click: settingsClick\s*\}, \{ type: "separator" \}\],[\s\S]{0,500}?)environment\.platform === "darwin" \? (\{\s*label: (?:"Close Window"|m\(msg\("Close Window"[^)]*\)\)),\s*click: \(_item, window\) => window\?\.close\(\)\s*\}) : (\{\s*role: "quit"(?:[^{}]|\{[^{}]*\})*\})/g,
+    new RegExp(
+      `(template\\.push\\(\\{\\s*label:\\s*${fileLabel},\\s*submenu:\\s*\\[\\s*)(\\.\\.\\.environment\\.platform === "darwin" \\? \\[\\] : \\[\\{\\s*label: ${settingsLabel},\\s*accelerator: "CmdOrCtrl\\+,",\\s*click: settingsClick\\s*\\}, \\{ type: "separator" \\}\\],[\\s\\S]{0,500}?)environment\\.platform === "darwin" \\? (\\{\\s*label: ${closeWindowLabel},\\s*click: \\(_item, window\\) => window\\?\\.close\\(\\)\\s*\\}) : (\\{\\s*role: "quit"(?:[^{}]|\\{[^{}]*\\})*\\})`,
+      "g",
+    ),
   );
 
   if (!clickMatch || !fileMenuMatch) {

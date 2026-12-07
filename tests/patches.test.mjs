@@ -625,3 +625,64 @@ function makeMenu(environment) {
   assert.equal(tpl[0].submenu.at(-1).role, "quit");
   assert.equal(tpl[0].submenu.at(-1).label, "Quit");
 });
+
+test("applyAppMenuNewWindowPatch supports 0.1.14 tagged-template msg labels", () => {
+  const v14MenuFixture = `"use strict";
+const gen = (f) => Object.assign(f, { pipe: () => f });
+const m = (s) => s;
+const msg = (first) => (typeof first === "string" ? first : Array.isArray(first) ? first[0] : (tpl) => tpl[0]);
+const runMenuEffect = () => {};
+const dispatchMenuAction = () => {};
+const DesktopWindow = {};
+
+function makeMenu(environment) {
+  const settingsClick = () => {
+    runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
+  };
+  const template = [];
+  template.push({
+    label: m(msg({ context: "menu bar title" })\`File\`),
+    submenu: [
+      ...environment.platform === "darwin" ? [] : [{
+        label: m(msg("Settings...")),
+        accelerator: "CmdOrCtrl+,",
+        click: settingsClick
+      }, { type: "separator" }],
+      {
+        label: m(msg("Close Developer Tools")),
+        accelerator: "CmdOrCtrl+W",
+        visible: false,
+        click: () => {}
+      },
+      environment.platform === "darwin" ? {
+        label: m(msg("Close Window")),
+        click: (_item, window) => window?.close()
+      } : {
+        role: "quit",
+        label: environment.platform === "win32" ? m(msg({ context: "File menu item, quits the app" })\`Exit\`) : m(msg("Quit"))
+      }
+    ]
+  });
+  return template;
+}
+`;
+
+  const first = applyAppMenuNewWindowPatch(v14MenuFixture, { shortcutAccelerator: "CmdOrCtrl+Alt+N" });
+  assert.equal(first.status, "applied");
+  const second = applyAppMenuNewWindowPatch(first.content, { shortcutAccelerator: "CmdOrCtrl+Alt+N" });
+  assert.equal(second.status, "already-applied");
+  assert.equal(second.content, first.content);
+
+  const ctx = {};
+  vm.runInNewContext(first.content, ctx);
+
+  const linuxTpl = ctx.makeMenu({ platform: "linux" });
+  assert.equal(linuxTpl[0].submenu[0].label, "New Window");
+  assert.equal(linuxTpl[0].submenu[0].accelerator, "CmdOrCtrl+Alt+N");
+  assert.equal(linuxTpl[0].submenu.at(-2).label, "Close Window");
+  assert.equal(linuxTpl[0].submenu.at(-1).role, "quit");
+  assert.equal(linuxTpl[0].submenu.at(-1).label, "Quit");
+
+  const winTpl = ctx.makeMenu({ platform: "win32" });
+  assert.equal(winTpl[0].submenu.at(-1).label, "Exit");
+});

@@ -62,7 +62,6 @@ rec {
         preferLocalBuild = true;
 
         nativeBuildInputs = [
-          pkgs.asar
           pkgs.lndir
           pkgs.nodejs
         ];
@@ -73,24 +72,37 @@ rec {
           mkdir -p "$out"
           lndir -silent "${appimageContents}" "$out"
 
-          asarPath="$out/resources/app.asar"
-          if [ ! -e "$asarPath" ]; then
-            echo "ERROR: expected $asarPath to exist" >&2
+          if [ ! -e "${appimageContents}/AppRun" ]; then
+            echo "ERROR: expected ${appimageContents}/AppRun to exist" >&2
             exit 1
           fi
 
-          workDir="$(mktemp -d)"
-          trap 'rm -rf "$workDir"' EXIT
+          appBin="$(sed -n 's/^BIN="\$APPDIR\/\([^"]*\)"$/\1/p' "${appimageContents}/AppRun" | head -n1)"
+          if [ -z "$appBin" ]; then
+            appBin="t3code"
+          fi
+          if [ ! -f "${appimageContents}/$appBin" ]; then
+            echo "ERROR: expected Electron binary ${appimageContents}/$appBin to exist" >&2
+            exit 1
+          fi
 
-          asar extract "${appimageContents}/resources/app.asar" "$workDir/app"
+          rm -f "$out/AppRun" "$out/$appBin"
+          cp -p "${appimageContents}/AppRun" "$out/AppRun"
+          cp -p "${appimageContents}/$appBin" "$out/$appBin"
 
-          ${pkgs.nodejs}/bin/node ${patchScriptsDir}/patch-bundle.mjs \
-            --app-dir "$workDir/app/apps/desktop" \
-            --report "$out/share/t3code-new-window/patch-report.json" \
-            ${flags}
+          origAsar="${appimageContents}/resources/app.asar"
+          asarPath="$out/resources/app.asar"
+          if [ ! -e "$origAsar" ]; then
+            echo "ERROR: expected $origAsar to exist" >&2
+            exit 1
+          fi
 
           rm -f "$asarPath"
-          asar pack "$workDir/app" "$asarPath"
+          ${pkgs.nodejs}/bin/node ${patchScriptsDir}/patch-bundle.mjs \
+            --asar "$origAsar" \
+            --asar-out "$asarPath" \
+            --report "$out/share/t3code-new-window/patch-report.json" \
+            ${flags}
 
           runHook postInstall
         '';
@@ -136,7 +148,7 @@ rec {
         ];
 
       passthru = {
-        inherit patchedContents;
+        inherit appimageContents patchedContents;
       };
     };
 

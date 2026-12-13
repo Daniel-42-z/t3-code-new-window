@@ -686,3 +686,137 @@ function makeMenu(environment) {
   const winTpl = ctx.makeMenu({ platform: "win32" });
   assert.equal(winTpl[0].submenu.at(-1).label, "Exit");
 });
+
+test("applyDesktopWindowMultiPatch only calls closeThreadPopouts when last window closes and prefers Effect catchCause", () => {
+  const multiWinFixture = `"use strict";
+const some = (v) => ({ _tag: "Some", value: v });
+const none$1 = () => ({ _tag: "None" });
+const isNone = (o) => o._tag === "None";
+const isSome = (o) => o._tag === "Some";
+const fn = (_name) => (f) => f;
+const gen = (f) => Object.assign(f, { pipe: () => f });
+const flatMap$1 = (f) => (x) => x;
+const withSpan$2 = () => (x) => x;
+const asVoid = (x) => x;
+const mainWindowMutex = { withPermits: () => (x) => x };
+const DesktopWindow = { of: (x) => x };
+const catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => streamCatch(self, f));
+const catchCause$3 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+
+function makeDesktopWindow() {
+  let backendHasStarted = true;
+  let mainClosedDuringStartup = false;
+  const pendingMainReveals = /* @__PURE__ */ new WeakMap();
+  const currentMainWindow = electronWindow.currentMainOrFirst.pipe(flatMap$1(withoutSplash));
+  let flushMainWindowBounds = () => {};
+  const createWindow = fn("desktop.window.createWindow")(function* () {
+    const initialBounds = { x: 100, y: 100, width: 1100, height: 780 };
+    const persistedBounds = initialBounds;
+    const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
+    if (persistedBounds !== null && initialBounds === DEFAULT_MAIN_WINDOW_SIZE) yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
+    if (yield* get$4(desktopState.quitting)) return none$1();
+    const window = yield* electronWindow.create({
+      ...initialBounds,
+      minWidth: 400,
+    });
+    window.webContents.on("before-input-event", (event, input) => {
+      quitShortcutHandler(event, input);
+    });
+    window.on("closed", () => {
+      closeThreadPopouts();
+      if (!backendHasStarted) mainClosedDuringStartup = true;
+      clearDevelopmentLoadRetry();
+      clearBoundsPersist();
+      runPromise(electronWindow.clearMain(some(window)));
+    });
+    return some(window);
+  });
+  const createMain = gen(function* () {
+    const window = yield* createWindow();
+    return window;
+  }).pipe(withSpan$2("desktop.window.createMain"));
+  return DesktopWindow.of({
+    createMain: createMain.pipe(flatMap$1(requireWindow)),
+    zoomMain: fn("desktop.window.zoomMain")(function* (direction) {
+      yield* annotateCurrentSpan({ direction });
+      const window = yield* electronWindow.main;
+    }),
+    runMainContentsCommand: fn("desktop.window.runMainContentsCommand")(function* (command) {
+      yield* annotateCurrentSpan({ command });
+      const window = yield* electronWindow.main;
+    }),
+  });
+}
+`;
+
+  const dwRes = applyDesktopWindowMultiPatch(multiWinFixture);
+  assert.equal(dwRes.status, "applied");
+  const wsRes = applyWindowShortcutNewWindowPatch(dwRes.content, { shortcutAccelerator: "CmdOrCtrl+Alt+N" });
+  assert.equal(wsRes.status, "applied");
+  assert.match(wsRes.content, /catchCause\$3\(\(cause\) => logWindowWarning/);
+
+  const windows = [];
+  let popoutsClosedCount = 0;
+  let nextId = 1;
+  const eff = (value) => ({ *[Symbol.iterator]() { return value; } });
+  const ctx = {
+    dual: (_n, f) => f,
+    streamCatch: () => {},
+    catchCauseUnary: () => {},
+    withoutSplash: (x) => x,
+    environment: { platform: "linux" },
+    desktopState: { quitting: eff(false) },
+    DEFAULT_MAIN_WINDOW_SIZE: { width: 1100, height: 780 },
+    electron: { screen: { getDisplayMatching: () => null } },
+    electronWindow: {
+      currentMainOrFirst: { pipe: () => eff(undefined) },
+      focusedMainOrFirst: { pipe: () => eff(undefined) },
+      create: () => {
+        const listeners = {};
+        const win = {
+          id: nextId++,
+          getBounds: () => ({ x: 100, y: 100, width: 1100, height: 780 }),
+          isDestroyed: () => false,
+          on: (ev, cb) => { listeners[ev] = cb; },
+          emitClose: () => listeners.closed?.(),
+          webContents: { id: nextId * 10, on: () => {}, setIgnoreMenuShortcuts: () => {} },
+        };
+        windows.push(win);
+        return eff(win);
+      },
+      setMain: () => eff(undefined),
+      clearMain: () => eff(undefined),
+    },
+    quitShortcutHandler: () => {},
+    closeThreadPopouts: () => { popoutsClosedCount += 1; },
+    clearDevelopmentLoadRetry: () => {},
+    clearBoundsPersist: () => {},
+    flushBoundsPersist: () => {},
+    logWindowWarning: () => eff(undefined),
+    logWindowInfo: () => eff(undefined),
+    waitingForBackend: eff(false),
+    revealMain: () => eff(undefined),
+    flatMap$1: () => (x) => x,
+    get$4: () => eff(false),
+    requireWindow: (x) => x,
+    runPromise: (e) => e,
+  };
+  vm.runInNewContext(wsRes.content, ctx);
+  const dw = ctx.makeDesktopWindow();
+  const runGen = (g) => {
+    const it = g();
+    let step = it.next();
+    while (!step.done) step = it.next(step.value);
+  };
+  runGen(dw.createMain);
+  runGen(dw.openNewWindow);
+  assert.equal(windows.length, 2);
+
+  // Closing the first of two windows must keep thread popouts open
+  windows[0].emitClose();
+  assert.equal(popoutsClosedCount, 0);
+
+  // Closing the last window closes thread popouts
+  windows[1].emitClose();
+  assert.equal(popoutsClosedCount, 1);
+});

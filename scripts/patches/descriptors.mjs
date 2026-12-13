@@ -362,9 +362,9 @@ export function applyDesktopWindowMultiPatch(source) {
       `\t\t\trunPromise(electronWindow.setMain(window));\n` +
       `\t\t});\n` +
       `\t\twindow.on("closed", () => {\n` +
-      (closeThreadPopoutsCall ? `\t\t\t${closeThreadPopoutsCall.trim()}\n` : "") +
       `\t\t\tappWindows.delete(window);\n` +
       `\t\t\tappWindowWebContentsIds.delete(__t3WindowWebContentsId);\n` +
+      (closeThreadPopoutsCall ? `\t\t\tif (appWindows.size === 0) ${closeThreadPopoutsCall.trim()}\n` : "") +
       `\t\t\tif (!backendHasStarted && appWindows.size === 0) mainClosedDuringStartup = true;\n` +
       `\t\t\tclearDevelopmentLoadRetry();\n` +
       `\t\t\tclearBoundsPersist();\n` +
@@ -610,7 +610,12 @@ export function applyWindowShortcutNewWindowPatch(source, options = {}) {
     };
   }
 
-  const catchMatch = source.match(/\b(catchCause(?:\$\d+)?)\b/);
+  const catchMatch =
+    source.match(
+      /\b(catchCause(?:\$\d+)?)\s*=\s*\/\*\s*#__PURE__\s*\*\/\s*dual\(2,\s*\([^)]*\)\s*=>\s*catchCauseUnary/,
+    ) ??
+    source.match(/\.pipe\((catchCause(?:\$\d+)?)\(\(cause\)\s*=>\s*logWarning/) ??
+    source.match(/\b(catchCause(?:\$\d+)?)\b/);
   const catchCauseFn = catchMatch?.[1] ?? "catchCause$2";
 
   const [fullMatch, prefix, eventVar, inputVar] = match;

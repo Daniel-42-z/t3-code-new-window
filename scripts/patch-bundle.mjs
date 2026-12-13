@@ -1,11 +1,21 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import {
+  normalizeAsarPath,
+  readAsarFile,
+  readAsarHeader,
+  rewriteAsar,
+} from "./asar-utils.mjs";
 import { DEFAULT_SHORTCUT_ACCELERATOR, PATCH_DESCRIPTORS } from "./patches/descriptors.mjs";
 
 function parseArgs(argv) {
   const opts = {
     appDir: "",
+    asarPath: "",
+    asarOut: "",
+    appSubpath: "apps/desktop",
     reportPath: "",
     enableDesktopAction: true,
     enableShortcut: true,
@@ -17,6 +27,12 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--app-dir") {
       opts.appDir = argv[++i] ?? "";
+    } else if (arg === "--asar") {
+      opts.asarPath = argv[++i] ?? "";
+    } else if (arg === "--asar-out") {
+      opts.asarOut = argv[++i] ?? "";
+    } else if (arg === "--app-subpath") {
+      opts.appSubpath = argv[++i] ?? "";
     } else if (arg === "--report") {
       opts.reportPath = argv[++i] ?? "";
     } else if (arg === "--strict") {
@@ -32,8 +48,20 @@ function parseArgs(argv) {
     }
   }
 
-  if (!opts.appDir) {
-    throw new Error("--app-dir is required");
+  if (opts.asarPath) {
+    if (!opts.asarOut) {
+      throw new Error("--asar-out is required when --asar is provided");
+    }
+    if (opts.appDir) {
+      throw new Error("--app-dir and --asar are mutually exclusive");
+    }
+  } else {
+    if (opts.asarOut) {
+      throw new Error("--asar is required when --asar-out is provided");
+    }
+    if (!opts.appDir) {
+      throw new Error("--app-dir or --asar is required");
+    }
   }
   return opts;
 }
@@ -53,7 +81,27 @@ function readAppVersion(appDir) {
   return "unknown";
 }
 
-export function patchDesktopAppDir(opts) {
+function readAsarAppVersion(asarPath, parsed, appSubpath) {
+  const candidates = [];
+  if (appSubpath) {
+    candidates.push(normalizeAsarPath(path.posix.join(appSubpath, "package.json")));
+  }
+  candidates.push("package.json");
+
+  for (const candidate of candidates) {
+    try {
+      const buf = readAsarFile(asarPath, candidate, parsed);
+      if (!buf) continue;
+      const pkg = JSON.parse(buf.toString("utf8"));
+      if (typeof pkg.version === "string") return pkg.version;
+    } catch {
+      // try next candidate
+    }
+  }
+  return "unknown";
+}
+
+function applyDescriptorsWithIO(opts, { readFile, writeFile }) {
   const flags = {
     enableMultiWindow: opts.enableDesktopAction || opts.enableShortcut,
     enableDesktopAction: opts.enableDesktopAction,
@@ -61,7 +109,6 @@ export function patchDesktopAppDir(opts) {
   };
 
   const results = [];
-  const modifiedFiles = new Set();
 
   for (const descriptor of PATCH_DESCRIPTORS) {
     if (!flags[descriptor.flag]) {
@@ -73,8 +120,8 @@ export function patchDesktopAppDir(opts) {
       continue;
     }
 
-    const targetPath = path.join(opts.appDir, descriptor.file);
-    if (!fs.existsSync(targetPath)) {
+    const original = readFile(descriptor.file);
+    if (original === null) {
       const reason = `Target file missing: ${descriptor.file}`;
       console.warn(`WARN: [${descriptor.id}] ${reason}`);
       results.push({
@@ -86,13 +133,11 @@ export function patchDesktopAppDir(opts) {
       continue;
     }
 
-    const original = fs.readFileSync(targetPath, "utf8");
     const outcome = descriptor.apply(original, {
       shortcutAccelerator: opts.shortcutAccelerator ?? DEFAULT_SHORTCUT_ACCELERATOR,
     });
     if (outcome.status === "applied") {
-      fs.writeFileSync(targetPath, outcome.content, "utf8");
-      modifiedFiles.add(targetPath);
+      writeFile(descriptor.file, outcome.content);
     } else if (outcome.status === "drift") {
       console.warn(`WARN: [${descriptor.id}] ${outcome.reason}`);
     }
@@ -105,13 +150,13 @@ export function patchDesktopAppDir(opts) {
     });
   }
 
-  for (const filePath of modifiedFiles) {
-    execFileSync(process.execPath, ["--check", filePath], { stdio: "pipe" });
-  }
+  return results;
+}
 
+function finalizeReport(opts, appVersion, results) {
   const report = {
     schemaVersion: 1,
-    appVersion: readAppVersion(opts.appDir),
+    appVersion,
     patches: results,
   };
 
@@ -130,10 +175,83 @@ export function patchDesktopAppDir(opts) {
   return report;
 }
 
+export function patchDesktopAppDir(opts) {
+  const modifiedFiles = new Set();
+
+  const results = applyDescriptorsWithIO(opts, {
+    readFile: (relFile) => {
+      const targetPath = path.join(opts.appDir, relFile);
+      return fs.existsSync(targetPath) ? fs.readFileSync(targetPath, "utf8") : null;
+    },
+    writeFile: (relFile, content) => {
+      const targetPath = path.join(opts.appDir, relFile);
+      fs.writeFileSync(targetPath, content, "utf8");
+      modifiedFiles.add(targetPath);
+    },
+  });
+
+  for (const filePath of modifiedFiles) {
+    execFileSync(process.execPath, ["--check", filePath], { stdio: "pipe" });
+  }
+
+  return finalizeReport(opts, readAppVersion(opts.appDir), results);
+}
+
+export function patchDesktopAsar(opts) {
+  const appSubpath = normalizeAsarPath(opts.appSubpath ?? "apps/desktop");
+  const parsed = readAsarHeader(opts.asarPath);
+  const inMemoryFiles = new Map();
+  const modifiedBuffers = new Map();
+
+  const toArchivePath = (relFile) =>
+    normalizeAsarPath(appSubpath ? path.posix.join(appSubpath, relFile) : relFile);
+
+  const results = applyDescriptorsWithIO(opts, {
+    readFile: (relFile) => {
+      const archivePath = toArchivePath(relFile);
+      if (inMemoryFiles.has(archivePath)) {
+        return inMemoryFiles.get(archivePath);
+      }
+      const buf = readAsarFile(opts.asarPath, archivePath, parsed);
+      if (buf === null) return null;
+      const text = buf.toString("utf8");
+      inMemoryFiles.set(archivePath, text);
+      return text;
+    },
+    writeFile: (relFile, content) => {
+      const archivePath = toArchivePath(relFile);
+      inMemoryFiles.set(archivePath, content);
+      modifiedBuffers.set(archivePath, Buffer.from(content, "utf8"));
+    },
+  });
+
+  if (modifiedBuffers.size > 0) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-patch-check-"));
+    try {
+      let idx = 0;
+      for (const [archivePath, buf] of modifiedBuffers.entries()) {
+        const tmpFile = path.join(tmpDir, `${idx++}-${path.basename(archivePath)}`);
+        fs.writeFileSync(tmpFile, buf);
+        execFileSync(process.execPath, ["--check", tmpFile], { stdio: "pipe" });
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  rewriteAsar(opts.asarPath, opts.asarOut, modifiedBuffers);
+
+  return finalizeReport(opts, readAsarAppVersion(opts.asarPath, parsed, appSubpath), results);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     const opts = parseArgs(process.argv.slice(2));
-    patchDesktopAppDir(opts);
+    if (opts.asarPath) {
+      patchDesktopAsar(opts);
+    } else {
+      patchDesktopAppDir(opts);
+    }
   } catch (error) {
     console.error(`ERROR: ${error.message}`);
     process.exit(1);

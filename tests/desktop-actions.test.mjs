@@ -26,6 +26,7 @@ const ALL_PATCH_IDS = [
   "desktop-window-multi",
   "second-instance",
   "app-menu-new-window",
+  "window-shortcut-new-window",
 ];
 
 test("renderDesktopActions adds new-window action when required patches are applied", () => {
@@ -112,7 +113,7 @@ test("verifyPatchReport enforces strict mode on drift", () => {
     },
     { strict: true, expectedIds: ALL_PATCH_IDS },
   );
-  assert.equal(summary.appliedCount, 6);
+  assert.equal(summary.appliedCount, 7);
   assert.equal(summary.driftedCount, 0);
 });
 

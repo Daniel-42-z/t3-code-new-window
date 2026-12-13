@@ -59,14 +59,20 @@
               pkgs.nodejs
             ];
           } ''
-            workDir="$(mktemp -d)"
-            trap 'rm -rf "$workDir"' EXIT
-            asar extract "${t3code-strict.patchedContents}/resources/app.asar" "$workDir/app"
             node ${self}/scripts/verify-patch-report.mjs \
               --strict \
               --desktop "${t3code-strict}/share/applications/t3code.desktop" \
-              --app-dir "$workDir/app/apps/desktop" \
+              --appimage-dir "${t3code-strict.patchedContents}" \
+              --original-asar "${t3code-strict.appimageContents}/resources/app.asar" \
               "${t3code-strict}/share/t3code-new-window/patch-report.json"
+
+            orig_unpacked="$(asar list --is-pack "${t3code-strict.appimageContents}/resources/app.asar" | grep -c '^unpack' || true)"
+            patched_unpacked="$(asar list --is-pack "${t3code-strict.patchedContents}/resources/app.asar" | grep -c '^unpack' || true)"
+            if [ "$orig_unpacked" -eq 0 ] || [ "$orig_unpacked" -ne "$patched_unpacked" ]; then
+              echo "ERROR: unpacked ASAR entry count mismatch (original=$orig_unpacked, patched=$patched_unpacked)" >&2
+              exit 1
+            fi
+
             touch "$out"
           '';
         };

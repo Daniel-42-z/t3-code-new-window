@@ -162,7 +162,7 @@ export function applyWindowIpcMultiPatch(source) {
 
   const pasteMatch = findUniqueMatch(
     source,
-    /(const pasteAsText = makeIpcMethod\(\{\s*channel: PASTE_AS_TEXT_CHANNEL,\s*payload: Undefined,\s*result: Void,\s*handler: fn\("desktop\.ipc\.window\.pasteAsText"\)\(function\* \(_input, event\) \{\s*)(const window = yield\* \(yield\* ElectronWindow\)\.main;\s*if \(event === void 0 \|\| isNone\(window\) \|\| window\.value\.isDestroyed\(\) \|\| window\.value\.webContents\.id !== event\.sender\.id\) return;\s*const focused = electron\.webContents\.getFocusedWebContents\(\);\s*if \(focused && !focused\.isDestroyed\(\) && electron\.BrowserWindow\.fromWebContents\(focused\) === window\.value\) focused\.paste\(\);)/g,
+    /(const pasteAsText = makeIpcMethod\(\{\s*channel: PASTE_AS_TEXT_CHANNEL,\s*payload: (?:UndefinedOr\(String(?:\$\d+)?\)|Undefined),\s*result: Void,\s*handler: fn\("desktop\.ipc\.window\.pasteAsText"\)\(function\* \([A-Za-z_$][\w$]*, event\) \{\s*)(const window = yield\* \(yield\* ElectronWindow\)\.main;\s*if \(event === void 0 \|\| isNone\(window\) \|\| window\.value\.isDestroyed\(\) \|\| window\.value\.webContents\.id !== event\.sender\.id\) return;)/g,
   );
   const revealMatch = findUniqueMatch(
     source,
@@ -185,10 +185,9 @@ export function applyWindowIpcMultiPatch(source) {
   updated = updated.replace(
     pasteMatch[2],
     `${marker}\n` +
-      `\t\tconst window = event === void 0 ? null : electron.BrowserWindow.fromWebContents(event.sender);\n` +
-      `\t\tif (!window || window.isDestroyed() || window.webContents.id !== event.sender.id) return;\n` +
-      `\t\tconst focused = electron.webContents.getFocusedWebContents();\n` +
-      `\t\tif (focused && !focused.isDestroyed() && electron.BrowserWindow.fromWebContents(focused) === window) focused.paste();`,
+      `\t\tconst __t3SenderWindow = event === void 0 ? null : electron.BrowserWindow.fromWebContents(event.sender);\n` +
+      `\t\tif (!__t3SenderWindow || __t3SenderWindow.isDestroyed() || __t3SenderWindow.webContents.id !== event.sender.id) return;\n` +
+      `\t\tconst window = some(__t3SenderWindow);`,
   );
   updated = updated.replace(
     revealMatch[2],
@@ -229,7 +228,7 @@ export function applyDesktopWindowMultiPatch(source) {
   );
   const closedMatch = findUniqueMatch(
     source,
-    /(window\.on\("closed", \(\) => \{\s*if \(!backendHasStarted\) mainClosedDuringStartup = true;\s*clearDevelopmentLoadRetry\(\);\s*clearBoundsPersist\(\);\s*(if \(remoteRequestHeaderOwner === window\) \{\s*remoteRequestHeaderOwner = null;\s*detachRemoteRequestHeaders\(\);\s*\}\s*)?runPromise\(electronWindow\.clearMain\(some\(window\)\)\);\s*\}\);)/g,
+    /(window\.on\("closed", \(\) => \{\s*(closeThreadPopouts\(\);\s*)?if \(!backendHasStarted\) mainClosedDuringStartup = true;\s*clearDevelopmentLoadRetry\(\);\s*clearBoundsPersist\(\);\s*(if \(remoteRequestHeaderOwner === window\) \{\s*remoteRequestHeaderOwner = null;\s*detachRemoteRequestHeaders\(\);\s*\}\s*)?runPromise\(electronWindow\.clearMain\(some\(window\)\)\);\s*\}\);)/g,
   );
   const createMainMatch = findUniqueMatch(
     source,
@@ -239,9 +238,13 @@ export function applyDesktopWindowMultiPatch(source) {
     source,
     /(return DesktopWindow\.of\(\{\s*createMain: createMain\.pipe\((flatMap(?:\$\d+)?)\(requireWindow\)\),)/g,
   );
-  const zoomAndCmdMatch = findUniqueMatch(
+  const zoomMainMatch = findUniqueMatch(
     source,
-    /(zoomMain: fn\("desktop\.window\.zoomMain"\)\(function\* \(direction\) \{\s*yield\* annotateCurrentSpan\(\{ direction \}\);\s*const window = yield\* )electronWindow\.main(;[\s\S]{0,200}?runMainContentsCommand: fn\("desktop\.window\.runMainContentsCommand"\)\(function\* \(command\) \{\s*yield\* annotateCurrentSpan\(\{ command \}\);\s*const window = yield\* )electronWindow\.main(;)/g,
+    /(zoomMain: fn\("desktop\.window\.zoomMain"\)\(function\* \(direction\) \{\s*yield\* annotateCurrentSpan\(\{ direction \}\);\s*const window = yield\* )electronWindow\.main(;)/g,
+  );
+  const runCmdMatch = findUniqueMatch(
+    source,
+    /(runMainContentsCommand: fn\("desktop\.window\.runMainContentsCommand"\)\(function\* \(command\) \{\s*yield\* annotateCurrentSpan\(\{ command \}\);\s*const window = yield\* )electronWindow\.main(;)/g,
   );
 
   if (
@@ -252,7 +255,8 @@ export function applyDesktopWindowMultiPatch(source) {
     !closedMatch ||
     !createMainMatch ||
     !returnMatch ||
-    !zoomAndCmdMatch
+    !zoomMainMatch ||
+    !runCmdMatch
   ) {
     return {
       status: "drift",
@@ -265,7 +269,8 @@ export function applyDesktopWindowMultiPatch(source) {
   const getFn = createBoundsMatch[2];
   const noneFn = createBoundsMatch[3];
   const withSpanFn = createMainMatch[2];
-  const hasRemoteHeaderOwner = Boolean(closedMatch[2]);
+  const closeThreadPopoutsCall = closedMatch[2] ?? "";
+  const hasRemoteHeaderOwner = Boolean(closedMatch[3]);
 
   const stripHeadersMatch = hasRemoteHeaderOwner
     ? findUniqueMatch(
@@ -357,6 +362,7 @@ export function applyDesktopWindowMultiPatch(source) {
       `\t\t\trunPromise(electronWindow.setMain(window));\n` +
       `\t\t});\n` +
       `\t\twindow.on("closed", () => {\n` +
+      (closeThreadPopoutsCall ? `\t\t\t${closeThreadPopoutsCall.trim()}\n` : "") +
       `\t\t\tappWindows.delete(window);\n` +
       `\t\t\tappWindowWebContentsIds.delete(__t3WindowWebContentsId);\n` +
       `\t\t\tif (!backendHasStarted && appWindows.size === 0) mainClosedDuringStartup = true;\n` +
@@ -387,8 +393,12 @@ export function applyDesktopWindowMultiPatch(source) {
     `${returnMatch[1]}\n\t\topenNewWindow: openNewWindow.pipe(asVoid),`,
   );
   updated = updated.replace(
-    zoomAndCmdMatch[0],
-    `${zoomAndCmdMatch[1]}__t3FocusedMainWindow${zoomAndCmdMatch[2]}__t3FocusedMainWindow${zoomAndCmdMatch[3]}`,
+    zoomMainMatch[0],
+    `${zoomMainMatch[1]}__t3FocusedMainWindow${zoomMainMatch[2]}`,
+  );
+  updated = updated.replace(
+    runCmdMatch[0],
+    `${runCmdMatch[1]}__t3FocusedMainWindow${runCmdMatch[2]}`,
   );
 
   return { status: "applied", content: updated };
@@ -402,7 +412,7 @@ export function applySecondInstancePatch(source) {
 
   const match = findUniqueMatch(
     source,
-    /(handleSecondInstance\s*=\s*\(([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*if\s*\(\s*\2\?\.some\([\s\S]{0,200}?\)\s*\)\s*return;\s*)(runPromise\(gen\(function\*\s*\(\)\s*\{\s*const mainWindow = yield\* electronWindow\.currentMainOrFirst;\s*if\s*\(isSome\(mainWindow\)\)\s*yield\* electronWindow\.reveal\(mainWindow\.value\);\s*\}\)\);)/g,
+    /(handleSecondInstance\s*=\s*\(([A-Za-z_$][\w$]*)\)\s*=>\s*\{\s*(?:if\s*\(\s*\2\?\.includes\([^)]+\)\s*\)\s*return;\s*)?if\s*\(\s*\2\?\.some\([\s\S]{0,200}?\)\s*\)\s*return;\s*)(runPromise\(gen\(function\*\s*\(\)\s*\{\s*const mainWindow = yield\* electronWindow\.currentMainOrFirst;\s*if\s*\(isSome\(mainWindow\)\)\s*yield\* electronWindow\.reveal\(mainWindow\.value\);\s*\}\)\);)/g,
   );
   if (!match) {
     return {

@@ -39,12 +39,18 @@ function parseArgs(argv) {
 }
 
 function readAppVersion(appDir) {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(appDir, "package.json"), "utf8"));
-    return typeof pkg.version === "string" ? pkg.version : "unknown";
-  } catch {
-    return "unknown";
+  for (const candidate of [
+    path.join(appDir, "package.json"),
+    path.join(appDir, "..", "..", "package.json"),
+  ]) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(candidate, "utf8"));
+      if (typeof pkg.version === "string") return pkg.version;
+    } catch {
+      // try next candidate
+    }
   }
+  return "unknown";
 }
 
 export function patchDesktopAppDir(opts) {

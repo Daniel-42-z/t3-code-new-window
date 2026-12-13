@@ -47,10 +47,13 @@ export function verifyDesktopFile(desktopContent) {
 }
 
 export function verifyRuntimeEntrypoint(appDir) {
-  const pkgPath = path.join(appDir, "package.json");
+  const pkgDir = fs.existsSync(path.join(appDir, "package.json"))
+    ? appDir
+    : path.resolve(appDir, "..", "..");
+  const pkgPath = path.join(pkgDir, "package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   const entryRel = typeof pkg.main === "string" && pkg.main.length > 0 ? pkg.main : "dist-electron/main.cjs";
-  const realEntry = fs.realpathSync(path.join(appDir, entryRel));
+  const realEntry = fs.realpathSync(path.join(pkgDir, entryRel));
   const expectedMain = fs.realpathSync(path.join(appDir, "dist-electron/main.cjs"));
   const resolvedMain = fs.realpathSync(path.join(path.dirname(realEntry), "main.cjs"));
   if (resolvedMain !== expectedMain) {

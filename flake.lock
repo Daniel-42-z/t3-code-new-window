@@ -64,11 +64,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797373101,
-        "narHash": "sha256-MJsk/S3OQq3UfXo7PhfpEigbf9uQijdc2iX3FAkHxFk=",
+        "lastModified": 1797444355,
+        "narHash": "sha256-oAQqVpe3wP215RFOWJbt/7m9LumPqOmWtq5aT6M74Hc=",
         "owner": "rodeyseijkens",
         "repo": "t3code-nix",
-        "rev": "6ef2f26a3ed9e8d41360f23add23310eece6ac69",
+        "rev": "00be22a373c56a41f0b8705fc5a985c81ced63fc",
         "type": "github"
       },
       "original": {

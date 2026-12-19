@@ -18,6 +18,7 @@ import { verifyAppImageRuntime } from "../scripts/verify-patch-report.mjs";
 const SYNTHETIC_MAIN_JS = `"use strict";
 const catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => fromTransform$1(self, f));
 const catchCause$3 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+const logWarning$5 = () => {};
 function makeElectronWindow(electron, auxiliaryWindows, mainWindowRef) {
   return ElectronWindow.of({
     clearMain: fn("ElectronWindow.clearMain")(function(window) {

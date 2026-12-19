@@ -14,6 +14,13 @@ import {
   applyWindowIpcMultiPatch,
   applyWindowShortcutNewWindowPatch,
 } from "../scripts/patches/descriptors.mjs";
+import {
+  applySpanEdits,
+  findMatchingDelimiter,
+  sliceModule,
+  splitTopLevelArrayElements,
+  splitTopLevelTernary,
+} from "../scripts/patches/js-match.mjs";
 import { patchDesktopAppDir } from "../scripts/patch-bundle.mjs";
 
 const MAIN_FIXTURE = `"use strict";
@@ -33,6 +40,8 @@ const suspend$3 = (f) => f();
 const asVoid = (x) => x;
 const pipe = (x) => x;
 const withSpan$2 = () => (x) => x;
+const catchCause$2 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f));
+const logWarning$5 = () => {};
 const mainWindowMutex = { withPermits: () => (x) => x };
 const ElectronWindow = { of: (x) => x };
 const DesktopWindow = { of: (x) => x };
@@ -281,6 +290,8 @@ test("applyElectronWindowMultiPatch promotes another live non-auxiliary window o
   const auxSet = new WeakSet([aux]);
 
   const ctx = {
+    dual: (_n, f) => f,
+    catchCauseUnary: () => {},
     electron: { BrowserWindow: { getAllWindows: () => [win1, win2, aux] } },
     auxiliaryWindows: auxSet,
   };
@@ -304,6 +315,8 @@ test("applySecondInstancePatch routes --t3code-new-window and --new-window to op
 
   const calls = [];
   const ctx = {
+    dual: (_n, f) => f,
+    catchCauseUnary: () => {},
     startProviderAuthHandoff: () => false,
     resumeProviderAuth: () => false,
     openAppLink: () => false,
@@ -350,7 +363,7 @@ test("applyAppMenuNewWindowPatch supports custom accelerator and Linux File menu
   });
   assert.equal(res.status, "applied");
 
-  const ctx = {};
+  const ctx = { dual: (_n, f) => f, catchCauseUnary: () => {} };
   vm.runInNewContext(res.content, ctx);
   const tpl = ctx.makeMenu({ platform: "linux" });
   const fileMenu = tpl.find((item) => item.label === "File");
@@ -419,6 +432,8 @@ test("applyWindowShortcutNewWindowPatch intercepts Ctrl+Alt+N before renderer an
     };
     const eff = (value) => ({ *[Symbol.iterator]() { return value; } });
     const ctx = {
+      dual: (_n, f) => f,
+      catchCauseUnary: () => {},
       withoutSplash: (x) => x,
       environment: { platform },
       desktopState: { quitting: eff(false) },
@@ -819,4 +834,297 @@ function makeDesktopWindow() {
   // Closing the last window closes thread popouts
   windows[1].emitClose();
   assert.equal(popoutsClosedCount, 1);
+});
+
+test("0.1.17 handleSecondInstance preserves quitClosedWindows and promptChannelSwitch guards", () => {
+  const v17ClerkFixture = `"use strict";
+const some = (v) => ({ _tag: "Some", value: v });
+const isSome = (o) => o._tag === "Some";
+const gen = (f) => Object.assign(f, { pipe: (op) => op ? op(f) : f });
+const DEV_SUPERVISED_LAUNCH_FLAG = "--supervised";
+const catchCause$2 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f));
+const logWarning$5 = () => {};
+// src/app/DesktopClerk.ts
+function makeClerk({ quitClosed, switchPrompt, electronApp, electronWindow, path }) {
+  const pendingSecondInstances = [];
+  let handleSecondInstance = (argv, additionalData) => {
+    pendingSecondInstances.push([argv, additionalData]);
+  };
+  const appSchemePrefix = "t3code://";
+  const execPath = "/opt/t3code";
+  let relaunchAfterQuit = false;
+  handleSecondInstance = (argv, additionalData) => {
+    if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
+    if (getUnsafe$1(quitClosed)) {
+      if (relaunchAfterQuit) return;
+      relaunchAfterQuit = true;
+      const incoming = decodeLaunchInstanceMetadata(additionalData);
+      runPromise(electronApp.relaunch({
+        execPath: isSome(incoming) && path.isAbsolute(incoming.value.execPath) ? incoming.value.execPath : execPath,
+        args: argv?.slice(1) ?? []
+      }));
+      return;
+    }
+    if (argv?.some((value) => startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value))) return;
+    if (!argv?.some((value) => value.toLowerCase().startsWith(appSchemePrefix)) && promptChannelSwitch(additionalData)) return;
+    runPromise(gen(function* () {
+      const mainWindow = yield* electronWindow.currentMainOrFirst;
+      if (isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+    }).pipe(catchCause$2((cause) => logWarning$5("Could not prompt", cause))));
+  };
+  return handleSecondInstance;
+}
+// src/app/DesktopPrimaryPaste.ts
+const afterClerk = true;
+`;
+
+  const first = applySecondInstancePatch(v17ClerkFixture);
+  assert.equal(first.status, "applied");
+  const second = applySecondInstancePatch(first.content);
+  assert.equal(second.status, "already-applied");
+  assert.equal(second.content, first.content);
+
+  const runScenario = ({ quitClosed, switchPrompt }) => {
+    const calls = [];
+    const eff = (val) => ({ *[Symbol.iterator]() { return val; } });
+    const ctx = {
+      dual: (_n, f) => f,
+      catchCauseUnary: () => {},
+      getUnsafe$1: (x) => x,
+      decodeLaunchInstanceMetadata: () => ({ _tag: "None" }),
+      startProviderAuthHandoff: () => false,
+      resumeProviderAuth: () => false,
+      openAppLink: () => false,
+      promptChannelSwitch: () => switchPrompt,
+      DesktopWindow: { *[Symbol.iterator]() { return { openNewWindow: { *[Symbol.iterator]() { calls.push("openNewWindow"); } } }; } },
+      runPromise: (g) => {
+        if (typeof g === "function") {
+          const it = g();
+          let step = it.next();
+          while (!step.done) step = it.next(step.value);
+        } else {
+          calls.push(g);
+        }
+      },
+    };
+    vm.runInNewContext(first.content, ctx);
+    const handler = ctx.makeClerk({
+      quitClosed,
+      switchPrompt,
+      electronApp: { relaunch: (opts) => ({ type: "relaunch", opts }) },
+      electronWindow: {
+        currentMainOrFirst: eff({ _tag: "Some", value: "win1" }),
+        reveal: (w) => ({ *[Symbol.iterator]() { calls.push(["reveal", w]); } }),
+      },
+      path: { isAbsolute: () => true },
+    });
+    handler(["t3code", "--t3code-new-window"], { stage: "stable" });
+    return calls;
+  };
+
+  // While shutting down closed windows, relaunch keeps --t3code-new-window instead of calling openNewWindow
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(runScenario({ quitClosed: true, switchPrompt: false }))),
+    [{ type: "relaunch", opts: { execPath: "/opt/t3code", args: ["--t3code-new-window"] } }],
+  );
+  // Channel-switch prompt still takes precedence
+  assert.deepEqual(runScenario({ quitClosed: false, switchPrompt: true }), []);
+  // Otherwise routes --t3code-new-window to openNewWindow
+  assert.deepEqual(runScenario({ quitClosed: false, switchPrompt: false }), ["openNewWindow"]);
+});
+
+test("window-ipc-multi patches readMedia for unfocused windows and ignores unrelated payload schemas", () => {
+  const fixture = `"use strict";
+const some = (v) => ({ _tag: "Some", value: v });
+const isNone = (o) => o._tag === "None";
+const fn = (_n) => (f) => f;
+const makeIpcMethod = (x) => x;
+// src/ipc/methods/window.ts
+function makeWindowIpc(electron, ElectronWindow) {
+  const readMedia = makeIpcMethod({
+    channel: READ_MEDIA_CHANNEL,
+    payload: CustomFutureSchema,
+    result: NullOr(DesktopMediaReadSchema),
+    handler: fn("desktop.ipc.window.readMedia")(function* (url, event) {
+      const window = yield* (yield* ElectronWindow).main;
+      if (event === void 0 || isNone(window) || window.value.webContents.id !== event.sender.id || !/^https?:$/.test(URL.parse(url)?.protocol ?? "")) return null;
+      const session = window.value.webContents.session;
+      return session.fetch(url);
+    }),
+  });
+  const pasteAsText = makeIpcMethod({
+    channel: PASTE_AS_TEXT_CHANNEL,
+    payload: BrandNewPayloadSchema,
+    result: Void,
+    handler: fn("desktop.ipc.window.pasteAsText")(function* (_input, event) {
+      const window = yield* (yield* ElectronWindow).main;
+      if (event === void 0 || isNone(window) || window.value.isDestroyed() || window.value.webContents.id !== event.sender.id) return;
+    }),
+  });
+  const revealWindow = makeIpcMethod({
+    channel: REVEAL_WINDOW_CHANNEL,
+    payload: Undefined,
+    result: Void,
+    handler: fn("desktop.ipc.window.revealWindow")(function* (_input, event) {
+      const electronWindow = yield* ElectronWindow;
+      const window = yield* electronWindow.main;
+      if (event === void 0 || isNone(window) || window.value.webContents.id !== event.sender.id) return;
+      yield* electronWindow.reveal(window.value);
+    }),
+  });
+  const syncHtmlFullscreen = makeIpcMethod({
+    channel: SYNC_HTML_FULLSCREEN_CHANNEL,
+    payload: Boolean$99,
+    result: Void,
+    handler: fn("desktop.ipc.window.syncHtmlFullscreen")(function* (fullscreen, event) {
+      const main = yield* (yield* ElectronWindow).main;
+      if (event === void 0 || isNone(main) || main.value.isDestroyed() || main.value.webContents.id !== event.sender.id) return;
+      const window = main.value;
+    }),
+  });
+  return { readMedia, pasteAsText, revealWindow, syncHtmlFullscreen };
+}
+// src/ipc/methods/snapShot.ts
+`;
+
+  const res = applyWindowIpcMultiPatch(fixture);
+  assert.equal(res.status, "applied");
+  assert.equal(applyWindowIpcMultiPatch(res.content).status, "already-applied");
+
+  const winA = { id: "A", isDestroyed: () => false, webContents: { id: 10, session: { fetch: (u) => `fetched:${u}` } } };
+  const winB = { id: "B", isDestroyed: () => false, webContents: { id: 20, session: { fetch: () => "wrong" } } };
+  const ctx = {
+    URL,
+    READ_MEDIA_CHANNEL: "read",
+    PASTE_AS_TEXT_CHANNEL: "paste",
+    REVEAL_WINDOW_CHANNEL: "reveal",
+    SYNC_HTML_FULLSCREEN_CHANNEL: "fs",
+    CustomFutureSchema: {},
+    BrandNewPayloadSchema: {},
+    DesktopMediaReadSchema: {},
+    NullOr: (x) => x,
+    Undefined: {},
+    Void: {},
+    Boolean$99: {},
+  };
+  vm.runInNewContext(res.content, ctx);
+
+  const ipc = ctx.makeWindowIpc(
+    { BrowserWindow: { fromWebContents: (sender) => sender.owner } },
+    { *[Symbol.iterator]() { return { main: { *[Symbol.iterator]() { return { _tag: "Some", value: winB }; } } }; } },
+  );
+  const runGen = (genObj) => {
+    let step = genObj.next();
+    while (!step.done) step = genObj.next(step.value);
+    return step.value;
+  };
+
+  // Unfocused window A can call readMedia even while main points to window B
+  assert.equal(runGen(ipc.readMedia.handler("https://example.com/a.png", { sender: { id: 10, owner: winA } })), "fetched:https://example.com/a.png");
+  // Mismatched sender (e.g. webview guest) is rejected
+  assert.equal(runGen(ipc.readMedia.handler("https://example.com/a.png", { sender: { id: 99, owner: winA } })), null);
+  // Non-http protocol check is preserved
+  assert.equal(runGen(ipc.readMedia.handler("file:///etc/passwd", { sender: { id: 10, owner: winA } })), null);
+
+  // Drifted readMedia guard produces drift instead of silently skipping
+  const driftedReadMedia = fixture.replace(
+    "window.value.webContents.id !== event.sender.id",
+    "window.value.id !== event.sender.frameId",
+  );
+  assert.equal(applyWindowIpcMultiPatch(driftedReadMedia).status, "drift");
+});
+
+test("descriptors report drift instead of guessing Effect symbols and tolerate menu churn", () => {
+  const noSymbolsClerk = `
+// src/app/DesktopClerk.ts
+handleSecondInstance = (argv, extra) => {
+  runPromise(gen(function* () {
+    const mainWindow = yield* electronWindow.currentMainOrFirst;
+    if (isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+  }));
+};
+`;
+  const clerkRes = applySecondInstancePatch(noSymbolsClerk);
+  assert.equal(clerkRes.status, "drift");
+  assert.match(clerkRes.reason, /Effect helper symbols/);
+
+  const noCatchCauseShortcut = `
+// src/window/DesktopWindow.ts
+window.webContents.on("before-input-event", (event, input) => {
+  quitShortcutHandler(event, input);
+});
+`;
+  const wsRes = applyWindowShortcutNewWindowPatch(noCatchCauseShortcut);
+  assert.equal(wsRes.status, "drift");
+  assert.match(wsRes.reason, /catchCause/);
+
+  const extraItemsMenu = `
+// src/window/DesktopApplicationMenu.ts
+function makeMenu(environment) {
+  const settingsClick = () => {
+    runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
+  };
+  const template = [];
+  template.push({
+    label: m(msg({ context: "menu bar title" })\`File\`),
+    submenu: [
+      { label: "Brand New Upstream Item", click: () => {} },
+      { label: "Filler", note: "${"x".repeat(600)}", click: () => {} },
+      environment.platform === "darwin" ? {
+        label: m(msg("Close Window")),
+        click: (_item, window) => window?.close()
+      } : {
+        role: "quit",
+        label: m(msg("Quit"))
+      }
+    ]
+  });
+  return template;
+}
+`;
+  const menuRes = applyAppMenuNewWindowPatch(extraItemsMenu);
+  assert.equal(menuRes.status, "applied");
+  assert.match(menuRes.content, /label:\s*"New Window"/);
+  assert.match(menuRes.content, /Brand New Upstream Item/);
+});
+
+test("js-match helpers handle nested delimiters, templates, regexes, slices, and span edits", () => {
+  const sample = `const a = { msg: "}", tpl: \`\${ { k: "}" } }\`, re: /\\}/g, /* } */ ok: 1 };`;
+  const open = sample.indexOf("{");
+  assert.equal(findMatchingDelimiter(sample, open, "{", "}"), sample.lastIndexOf("}"));
+
+  const bundled = `// src/a.ts\nconst x = 1;\n// src/b.ts\nconst y = 2;\n`;
+  const modA = sliceModule(bundled, "src/a.ts");
+  assert.equal(modA.found, true);
+  assert.equal(modA.text, "// src/a.ts\nconst x = 1;\n");
+  const missing = sliceModule(bundled, "src/missing.ts");
+  assert.equal(missing.found, false);
+  assert.equal(missing.text, bundled);
+
+  const arr = `[a, { b: 1, c: [2, 3] }, cond ? { x: "a,b" } : { y: 4 }]`;
+  const elems = splitTopLevelArrayElements(arr, 0, arr.length - 1);
+  assert.equal(elems.length, 3);
+  const ternary = splitTopLevelTernary(elems[2].text);
+  assert.deepEqual(ternary, {
+    condition: "cond",
+    consequent: `{ x: "a,b" }`,
+    alternate: `{ y: 4 }`,
+  });
+  assert.equal(splitTopLevelTernary(`a?.b ?? c`), null);
+
+  assert.equal(
+    applySpanEdits("abcdef", [
+      { start: 4, end: 5, replacement: "E!" },
+      { start: 1, end: 2, replacement: "BB" },
+    ]),
+    "aBBcdE!f",
+  );
+  assert.throws(
+    () =>
+      applySpanEdits("abcdef", [
+        { start: 1, end: 4, replacement: "x" },
+        { start: 3, end: 5, replacement: "y" },
+      ]),
+    /Overlapping/,
+  );
 });

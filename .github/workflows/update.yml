@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 jobs:
   update:
@@ -63,30 +62,12 @@ jobs:
           app_version=$(jq -r '.appVersion' result/share/t3code-new-window/patch-report.json)
           echo "app_version=$app_version" >> "$GITHUB_ENV"
 
-      - name: Create Pull Request
+      - name: Commit and push update
         if: steps.update.outputs.has_changes == 'true'
-        id: pr
-        uses: peter-evans/create-pull-request@v6
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore: update t3code-nix (t3code ${{ env.app_version }})"
-          title: "chore: update t3code-nix (t3code ${{ env.app_version }})"
-          body: |
-            Automated update of `t3code-nix` flake input (T3 Code `${{ env.app_version }}`).
-
-            ### Verification
-            - `node --test tests/*.test.mjs` passed
-            - `nix flake check` passed
-            - `nix build .#t3code` + strict `patch-report.json`, `.desktop`, and AppImage runtime verification passed
-          branch: auto-update/t3code-${{ env.app_version }}
-          delete-branch: true
-
-      - name: Merge Pull Request
-        if: steps.update.outputs.has_changes == 'true' && steps.pr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
         run: |
-          if ! gh pr merge "$PR_NUMBER" --squash --delete-branch; then
-            gh pr merge "$PR_NUMBER" --auto --squash
+          git add flake.lock
+          if git diff --cached --quiet; then
+            exit 0
           fi
+          git commit -m "chore: update t3code-nix (t3code ${{ env.app_version }})"
+          git push origin HEAD:main

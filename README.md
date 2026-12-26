@@ -1,4 +1,4 @@
-# t3-code-new-window
+# t3code-new-window
 
 Nix flake wrapping [`rodeyseijkens/t3code-nix`](https://github.com/rodeyseijkens/t3code-nix)'s `t3code` (and `t3code-nightly`) AppImage packages to add multi-window support in the same running T3 Code session:
 
@@ -11,8 +11,8 @@ Nix flake wrapping [`rodeyseijkens/t3code-nix`](https://github.com/rodeyseijkens
 ### Run directly
 
 ```bash
-nix run github:Daniel-42-z/t3-code-new-window
-nix run github:Daniel-42-z/t3-code-new-window#t3code-nightly
+nix run github:Daniel-42-z/t3code-new-window
+nix run github:Daniel-42-z/t3code-new-window#t3code-nightly
 ```
 
 ### Flake input
@@ -22,7 +22,7 @@ nix run github:Daniel-42-z/t3-code-new-window#t3code-nightly
   inputs = {
     t3code-nix.url = "github:rodeyseijkens/t3code-nix";
     t3code-new-window = {
-      url = "github:Daniel-42-z/t3-code-new-window";
+      url = "github:Daniel-42-z/t3code-new-window";
       inputs.t3code-nix.follows = "t3code-nix";
     };
   };
